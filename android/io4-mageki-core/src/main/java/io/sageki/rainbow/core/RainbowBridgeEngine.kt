@@ -284,19 +284,21 @@ class RainbowBridgeEngine(
             }
             syncScanStateLocked(true)
         }
-        Thread({
-            try {
-                Thread.sleep(durationMs)
-            } catch (_: InterruptedException) {
-                return@Thread
-            }
-            if (!running.get()) return@Thread
-            synchronized(scanLock) {
-                val active = lastButtonCardPressed || System.currentTimeMillis() < manualScanUntilMs
-                syncScanStateLocked(active)
-            }
-        }, "Rainbow-ManualScanRelease").start()
+        Thread({ runManualScanRelease(durationMs) }, "Rainbow-ManualScanRelease").start()
         return true
+    }
+
+    private fun runManualScanRelease(durationMs: Long) {
+        try {
+            Thread.sleep(durationMs)
+        } catch (_: InterruptedException) {
+            return
+        }
+        if (!running.get()) return
+        synchronized(scanLock) {
+            val active = lastButtonCardPressed || System.currentTimeMillis() < manualScanUntilMs
+            syncScanStateLocked(active)
+        }
     }
 
     private fun isCardButtonPressed(opButtons: Int): Boolean = when (options.cardButtonMode) {

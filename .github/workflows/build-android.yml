@@ -33,10 +33,16 @@ jobs:
 
       - name: Run core unit tests & assemble APKs
         run: |
-          gradle -p android \
+          set -o pipefail
+          if ! gradle -p android --no-daemon --stacktrace --console=plain \
             :io4-mageki-core:testDebugUnitTest \
             :app-bridge:assembleDebug \
-            :xposed-npatch-module:assembleDebug
+            :xposed-npatch-module:assembleDebug 2>&1 | tee /tmp/gradle-build.log; then
+            grep -E '^(e: |FAILURE:|Execution failed|\* What went wrong:|> )' /tmp/gradle-build.log | head -n 25 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          fi
 
       - name: Upload APKs
         uses: actions/upload-artifact@v4

@@ -62,60 +62,62 @@ class UsbIo4Transport(
     fun start(listener: Listener) {
         if (readerThread != null) return
         val capacity = maxOf(64, inEndpoint.maxPacketSize)
-        val thread = Thread({
-            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-            val buffer = ByteBuffer.allocate(capacity)
-            var queued = false
-            try {
-                while (open.get()) {
-                    if (!queued) {
-                        synchronized(submissionLock) {
-                            if (!open.get()) return@Thread
-                            buffer.clear()
-                            if (!inRequest.queue(buffer)) {
-                                throw IOException("Failed to queue HID IN UsbRequest")
-                            }
-                            queued = true
-                        }
-                    }
-
-                    val done: UsbRequest? = try {
-                        connection.requestWait(1000)
-                    } catch (_: TimeoutException) {
-                        continue
-                    }
-                    if (!open.get()) break
-
-                    if (done === outRequest) {
-                        pendingOutput?.let { out ->
-                            out.completion.complete(out.buffer.position())
-                        }
-                        continue
-                    }
-
-                    if (done !== inRequest) {
-                        throw IOException("HID handle closed or unexpected UsbRequest completed")
-                    }
-
-                    queued = false
-                    buffer.flip()
-                    val n = buffer.remaining()
-                    if (n > 0) {
-                        val copy = ByteArray(n)
-                        buffer.get(copy)
-                        listener.onInputReport(copy, n)
-                    }
-                }
-            } catch (t: Throwable) {
-                outputFailed.set(true)
-                pendingOutput?.completion?.completeExceptionally(t)
-                if (open.get()) {
-                    listener.onDisconnected(t.message ?: t.javaClass.simpleName)
-                }
-            }
-        }, "Rainbow-IO4-HID")
+        val thread = Thread({ runReaderLoop(capacity, listener) }, "Rainbow-IO4-HID")
         readerThread = thread
         thread.start()
+    }
+
+    private fun runReaderLoop(capacity: Int, listener: Listener) {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+        val buffer = ByteBuffer.allocate(capacity)
+        var queued = false
+        try {
+            while (open.get()) {
+                if (!queued) {
+                    synchronized(submissionLock) {
+                        if (!open.get()) return
+                        buffer.clear()
+                        if (!inRequest.queue(buffer)) {
+                            throw IOException("Failed to queue HID IN UsbRequest")
+                        }
+                        queued = true
+                    }
+                }
+
+                val done: UsbRequest? = try {
+                    connection.requestWait(1000)
+                } catch (_: TimeoutException) {
+                    continue
+                }
+                if (!open.get()) break
+
+                if (done === outRequest) {
+                    pendingOutput?.let { out ->
+                        out.completion.complete(out.buffer.position())
+                    }
+                    continue
+                }
+
+                if (done !== inRequest) {
+                    throw IOException("HID handle closed or unexpected UsbRequest completed")
+                }
+
+                queued = false
+                buffer.flip()
+                val n = buffer.remaining()
+                if (n > 0) {
+                    val copy = ByteArray(n)
+                    buffer.get(copy)
+                    listener.onInputReport(copy, n)
+                }
+            }
+        } catch (t: Throwable) {
+            outputFailed.set(true)
+            pendingOutput?.completion?.completeExceptionally(t)
+            if (open.get()) {
+                listener.onDisconnected(t.message ?: t.javaClass.simpleName)
+            }
+        }
     }
 
     /**
