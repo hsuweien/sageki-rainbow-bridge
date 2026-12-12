@@ -86,7 +86,6 @@ android {
 
 dependencies {
     compileOnly("io.github.libxposed:api:102.0.0")
-    compileOnly("androidx.annotation:annotation:1.9.1")
     implementation(project(":io4-mageki-core"))
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.core:core-ktx:1.15.0")
