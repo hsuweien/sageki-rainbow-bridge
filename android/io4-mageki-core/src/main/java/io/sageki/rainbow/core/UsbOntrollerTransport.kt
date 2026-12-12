@@ -10,8 +10,11 @@ import android.hardware.usb.UsbRequest
 import android.os.Process
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * Android UsbManager transport for ONTROLLER WinUSB (`VID 0x0E8F / PID 0x1216`).
@@ -28,12 +31,18 @@ class UsbOntrollerTransport(
 ) : ControllerTransport {
 
     private val open = AtomicBoolean(true)
-    private val outputFailed = AtomicBoolean(false)
     private val submissionLock = Any()
     private val optionsLock = Any()
+    private val ledLock = ReentrantLock()
+    private val ledCondition = ledLock.newCondition()
+
+    @Volatile
+    private var latestLedPacket: ByteArray? = null
+    private var ledDirty = false
 
     private val inRequest = UsbRequest()
     private var readerThread: Thread? = null
+    private var ledThread: Thread? = null
 
     init {
         if (!inRequest.initialize(connection, inEndpoint)) {
@@ -47,6 +56,11 @@ class UsbOntrollerTransport(
         val thread = Thread({ runReaderLoop(capacity, listener) }, "ONTROLLER-WinUSB-IN")
         readerThread = thread
         thread.start()
+        if (outEndpoint != null && ledThread == null) {
+            val outThread = Thread({ runLedLoop(outEndpoint) }, "ONTROLLER-WinUSB-OUT")
+            ledThread = outThread
+            outThread.start()
+        }
     }
 
     private fun runReaderLoop(capacity: Int, listener: ControllerTransport.Listener) {
@@ -90,30 +104,44 @@ class UsbOntrollerTransport(
                 }
             }
         } catch (t: Throwable) {
-            outputFailed.set(true)
             if (open.get()) {
                 listener.onDisconnected(t.message ?: t.javaClass.simpleName)
             }
         }
     }
 
-    @Synchronized
     override fun writeLedChannels(channels18: ByteArray) {
-        if (!open.get() || outputFailed.get()) return
-        val ep = outEndpoint ?: return
-        if (Thread.currentThread() === readerThread) return
+        if (!open.get() || outEndpoint == null) return
         val report = OntrollerProtocol.encodeLedReport(channels18)
-        val sent = try {
-            synchronized(submissionLock) {
-                if (!open.get()) return
-                connection.bulkTransfer(ep, report, report.size, 200)
-            }
-        } catch (_: RuntimeException) {
-            outputFailed.set(true)
-            return
+        ledLock.withLock {
+            latestLedPacket = report
+            ledDirty = true
+            ledCondition.signalAll()
         }
-        if (sent != report.size) {
-            outputFailed.set(true)
+    }
+
+    private fun runLedLoop(ep: UsbEndpoint) {
+        while (open.get()) {
+            val pkt: ByteArray? = ledLock.withLock {
+                if (open.get() && !ledDirty) {
+                    val waitMs = if (latestLedPacket == null) 250L else 20L
+                    try {
+                        ledCondition.await(waitMs, TimeUnit.MILLISECONDS)
+                    } catch (_: InterruptedException) {
+                        return
+                    }
+                }
+                ledDirty = false
+                latestLedPacket
+            }
+            if (!open.get()) break
+            if (pkt != null) {
+                try {
+                    connection.bulkTransfer(ep, pkt, pkt.size, 200)
+                } catch (_: Throwable) {
+                    // Recover on the next 20ms refresh tick
+                }
+            }
         }
     }
 
@@ -141,6 +169,12 @@ class UsbOntrollerTransport(
 
     override fun close() {
         if (!open.compareAndSet(true, false)) return
+        ledLock.withLock {
+            latestLedPacket = null
+            ledDirty = false
+            ledCondition.signalAll()
+        }
+        ledThread?.interrupt()
         try {
             inRequest.cancel()
         } catch (_: Throwable) {

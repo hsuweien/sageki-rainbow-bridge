@@ -67,8 +67,14 @@ object OntrollerProtocol {
         out[1] = 0x4C.toByte() // 'L'
         out[2] = 0x01
         val count = minOf(RainbowIo4Protocol.LED_CHANNEL_COUNT, channels18.size)
-        if (count > 0) {
-            System.arraycopy(channels18, 0, out, 3, count)
+        for (i in 0 until count) {
+            val v = channels18[i].toInt() and 0xFF
+            // SaGEKI PublishOutput outputs digital 0 or 1; scale 1 -> 0xFF for 8-bit PWM RGB LEDs
+            out[3 + i] = when (v) {
+                0 -> 0
+                1 -> 0xFF.toByte()
+                else -> v.toByte()
+            }
         }
         return out
     }

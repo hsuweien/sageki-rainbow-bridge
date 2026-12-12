@@ -267,12 +267,21 @@ class ProtocolTest {
         )
         assertEquals(RainbowIo4Protocol.OP_TEST or RainbowIo4Protocol.OP_COIN, parsedAll.opButtons)
 
+        val digitalChannels = ByteArray(18) { i -> if (i % 2 == 0) 1 else 0 }
+        val digitalLedPkt = OntrollerProtocol.encodeLedReport(digitalChannels)
+        assertEquals(33, digitalLedPkt.size)
+        assertEquals('D'.code.toByte(), digitalLedPkt[0])
+        assertEquals('L'.code.toByte(), digitalLedPkt[1])
+        assertEquals(1.toByte(), digitalLedPkt[2])
+        for (i in 0 until 18) {
+            val want = if (i % 2 == 0) 0xFF.toByte() else 0.toByte()
+            assertEquals(want, digitalLedPkt[3 + i])
+        }
+        assertArrayEquals(ByteArray(12), digitalLedPkt.copyOfRange(21, 33))
+
         val channels = ByteArray(18) { (it + 10).toByte() }
         val ledPkt = OntrollerProtocol.encodeLedReport(channels)
         assertEquals(33, ledPkt.size)
-        assertEquals('D'.code.toByte(), ledPkt[0])
-        assertEquals('L'.code.toByte(), ledPkt[1])
-        assertEquals(1.toByte(), ledPkt[2])
         assertArrayEquals(channels, ledPkt.copyOfRange(3, 21))
         assertArrayEquals(ByteArray(12), ledPkt.copyOfRange(21, 33))
     }
