@@ -15,6 +15,9 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import io.github.libxposed.api.XposedModule
+import io.github.libxposed.api.XposedModuleInterface.HotReloadingParam
+import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
+import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 import io.sageki.rainbow.core.BridgeOptions
 import io.sageki.rainbow.core.CardButtonMode
 import io.sageki.rainbow.core.MagekiConfig
