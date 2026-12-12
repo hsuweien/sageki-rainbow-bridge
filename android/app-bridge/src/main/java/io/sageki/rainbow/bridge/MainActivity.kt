@@ -20,12 +20,16 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.view.View
 import android.view.WindowManager
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ProgressBar
 import android.widget.RadioButton
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
@@ -35,15 +39,19 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import io.sageki.rainbow.core.BridgeSnapshot
 import io.sageki.rainbow.core.CardButtonMode
+import io.sageki.rainbow.core.ControllerType
 import io.sageki.rainbow.core.MagekiMode
 import io.sageki.rainbow.core.MagekiProtocol
 import io.sageki.rainbow.core.UsbIo4Transport
+import io.sageki.rainbow.core.UsbOntrollerTransport
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var spinnerController: Spinner
+    private lateinit var btnOpenManager: Button
     private lateinit var radioTcp: RadioButton
     private lateinit var radioUdp: RadioButton
     private lateinit var editHost: EditText
@@ -127,6 +135,8 @@ class MainActivity : AppCompatActivity() {
             windowInsets
         }
 
+        spinnerController = findViewById(R.id.spinnerController)
+        btnOpenManager = findViewById(R.id.btnOpenManager)
         radioTcp = findViewById(R.id.radioTcp)
         radioUdp = findViewById(R.id.radioUdp)
         editHost = findViewById(R.id.editHost)
@@ -141,9 +151,27 @@ class MainActivity : AppCompatActivity() {
         progressLever = findViewById(R.id.progressLever)
         txtTelemetry = findViewById(R.id.txtTelemetry)
 
+        spinnerController.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_item,
+            arrayOf("Rainbow", "ONTROLLER"),
+        ).apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+
         loadPrefs()
+        updateControllerUi()
         refreshLocalIps()
         requestNotificationPermissionIfNeeded()
+
+        spinnerController.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                updateControllerUi()
+                savePrefs()
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
 
         switchKeepScreenOn.setOnCheckedChangeListener { _, isChecked ->
             applyKeepScreenOn(isChecked)
@@ -159,10 +187,14 @@ class MainActivity : AppCompatActivity() {
         receiverRegistered = true
 
         findViewById<Button>(R.id.btnRequestUsb).setOnClickListener {
-            requestRainbowUsbPermission()
+            requestSelectedControllerUsbPermission()
         }
-        findViewById<Button>(R.id.btnOpenManager).setOnClickListener {
-            startActivity(Intent(this, RainbowManagerActivity::class.java))
+        btnOpenManager.setOnClickListener {
+            val target = when (selectedControllerType()) {
+                ControllerType.RAINBOW -> RainbowManagerActivity::class.java
+                ControllerType.ONTROLLER -> OntrollerOptionsActivity::class.java
+            }
+            startActivity(Intent(this, target))
         }
         findViewById<Button>(R.id.btnScanCard).setOnClickListener {
             val code = editAimeCode.text.toString().trim()
@@ -226,6 +258,7 @@ class MainActivity : AppCompatActivity() {
 
         val intent = Intent(this, BridgeForegroundService::class.java).apply {
             action = BridgeForegroundService.ACTION_START
+            putExtra(BridgeForegroundService.EXTRA_CONTROLLER_TYPE, selectedControllerType().name)
             putExtra(BridgeForegroundService.EXTRA_MODE, mode.name)
             putExtra(BridgeForegroundService.EXTRA_HOST, host)
             putExtra(BridgeForegroundService.EXTRA_PORT, port)
@@ -247,26 +280,64 @@ class MainActivity : AppCompatActivity() {
         startService(intent)
     }
 
-    private fun requestRainbowUsbPermission() {
+    private fun selectedControllerType(): ControllerType =
+        if (spinnerController.selectedItemPosition == 1) ControllerType.ONTROLLER else ControllerType.RAINBOW
+
+    private fun updateControllerUi() {
+        when (selectedControllerType()) {
+            ControllerType.RAINBOW -> {
+                btnOpenManager.text = "Rainbow Manager 手台配置中心（模式／校準／燈效）"
+                switchCardButton.text = "長按手台 COIN 鍵模擬刷卡（短按投幣）"
+            }
+
+            ControllerType.ONTROLLER -> {
+                btnOpenManager.text = "ONTROLLER 設定中心（模式／燈效／校準／按鍵）"
+                switchCardButton.text = "長按 FN2 鍵模擬刷卡（短按 COIN/SERVICE，FN1=TEST）"
+            }
+        }
+    }
+
+    private fun requestSelectedControllerUsbPermission() {
         val usbManager = getSystemService(UsbManager::class.java)
+        when (selectedControllerType()) {
+            ControllerType.RAINBOW -> requestRainbowUsbPermission(usbManager)
+            ControllerType.ONTROLLER -> requestOntrollerUsbPermission(usbManager)
+        }
+    }
+
+    private fun requestRainbowUsbPermission(usbManager: UsbManager) {
         val devices = UsbIo4Transport.findRainbowDevices(usbManager)
         if (devices.isEmpty()) {
             val anyRainbow = UsbIo4Transport.findAnyRainbowVendorDevices(usbManager)
             if (anyRainbow.isNotEmpty()) {
                 val dev = anyRainbow.first()
                 txtStatus.text = "狀態：偵測到非 IO4 模式之 Rainbow 裝置 (PID=0x${dev.productId.toString(16)})\n請點下方「Rainbow Manager 手台配置中心」切換為 IO4 模式。"
-                if (!usbManager.hasPermission(dev)) {
-                    val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
-                    val permIntent = Intent(ACTION_USB_PERMISSION).setPackage(packageName)
-                    val pi = PendingIntent.getBroadcast(this, 0, permIntent, flags)
-                    usbManager.requestPermission(dev, pi)
-                }
+                requestUsbPermissionPrompt(usbManager, dev)
             } else {
                 txtStatus.text = "狀態：未偵測到 Rainbow IO4 (VID 0x0CA3, PID 0x0021)\n請確認手台已接上 OTG。"
             }
             return
         }
-        val dev: UsbDevice = devices.first()
+        grantOrRequestUsbPermission(usbManager, devices.first())
+    }
+
+    private fun requestOntrollerUsbPermission(usbManager: UsbManager) {
+        val devices = UsbOntrollerTransport.findOntrollerWinUsbDevices(usbManager)
+        if (devices.isEmpty()) {
+            val anyOntroller = UsbOntrollerTransport.findAnyOntrollerDevices(usbManager)
+            if (anyOntroller.isNotEmpty()) {
+                val dev = anyOntroller.first()
+                txtStatus.text = "狀態：偵測到非 WINUSB 模式之 ONTROLLER (PID=0x${dev.productId.toString(16)})\n請先在「ONTROLLER 設定中心」切換為 WINUSB 模式。"
+                requestUsbPermissionPrompt(usbManager, dev)
+            } else {
+                txtStatus.text = "狀態：未偵測到 ONTROLLER (VID 0x0E8F, PID 0x1216)\n請確認手台已接上 OTG 並切換為 WINUSB 模式。"
+            }
+            return
+        }
+        grantOrRequestUsbPermission(usbManager, devices.first())
+    }
+
+    private fun grantOrRequestUsbPermission(usbManager: UsbManager, dev: UsbDevice) {
         if (usbManager.hasPermission(dev)) {
             txtStatus.text = "狀態：已擁有 USB 權限 (${dev.deviceName})"
             val notifyIntent = Intent(this, BridgeForegroundService::class.java).apply {
@@ -275,6 +346,10 @@ class MainActivity : AppCompatActivity() {
             startService(notifyIntent)
             return
         }
+        requestUsbPermissionPrompt(usbManager, dev)
+    }
+
+    private fun requestUsbPermissionPrompt(usbManager: UsbManager, dev: UsbDevice) {
         val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             PendingIntent.FLAG_MUTABLE
         } else {
@@ -322,6 +397,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadPrefs() {
         val prefs = getSharedPreferences("rainbow_bridge_prefs", MODE_PRIVATE)
+        val controllerName = prefs.getString("controller_type", ControllerType.RAINBOW.name)
+        val controllerType = runCatching { ControllerType.valueOf(controllerName!!) }.getOrDefault(ControllerType.RAINBOW)
+        spinnerController.setSelection(if (controllerType == ControllerType.ONTROLLER) 1 else 0)
         val isUdp = prefs.getString("mode", "TCP") == "UDP"
         radioUdp.isChecked = isUdp
         radioTcp.isChecked = !isUdp
@@ -338,6 +416,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun savePrefs() {
         getSharedPreferences("rainbow_bridge_prefs", MODE_PRIVATE).edit()
+            .putString("controller_type", selectedControllerType().name)
             .putString("mode", if (radioUdp.isChecked) "UDP" else "TCP")
             .putString("host", editHost.text.toString().trim().ifEmpty { "127.0.0.1" })
             .putInt("port", editPort.text.toString().toIntOrNull() ?: MagekiProtocol.DEFAULT_PORT)
@@ -398,8 +477,7 @@ class MainActivity : AppCompatActivity() {
         }.getOrDefault(emptyList())
 
         val nextText = buildString {
-            append("127.0.0.1（本機 SaGEKI 推薦）\n")
-            append("0.0.0.0（監聽所有介面）")
+            append("127.0.0.1（本機 SaGEKI 推薦）")
             for (ip in ips) {
                 append('\n').append(ip)
             }

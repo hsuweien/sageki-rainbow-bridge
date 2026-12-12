@@ -56,6 +56,7 @@ enum class CardButtonMode {
 }
 
 data class BridgeOptions(
+    val controllerType: ControllerType = ControllerType.RAINBOW,
     val mageki: MagekiConfig = MagekiConfig(),
     val ledEnabled: Boolean = true,
     val invertLever: Boolean = false,
@@ -92,7 +93,7 @@ class RainbowBridgeEngine(
     private var pendingWakeupDeadlineMs = 0L
 
     @Volatile
-    private var usbTransport: UsbIo4Transport? = null
+    private var usbTransport: ControllerTransport? = null
 
     @Volatile
     private var magekiTransport: MagekiTransport? = null
@@ -113,7 +114,7 @@ class RainbowBridgeEngine(
     private val ledCondition = ledLock.newCondition()
 
     @Volatile
-    private var latestLedReport: ByteArray? = null
+    private var latestLedChannels: ByteArray? = null
 
     private var reconnectThread: Thread? = null
     private var ledThread: Thread? = null
@@ -150,7 +151,7 @@ class RainbowBridgeEngine(
                             )
                         }
                         if (options.ledEnabled) {
-                            enqueueLedReport(RainbowIo4Protocol.encodeLedReport(frame.channels))
+                            enqueueLedChannels(frame.channels.copyOf())
                         }
                     }
                 }
@@ -183,10 +184,15 @@ class RainbowBridgeEngine(
 
     fun onDeviceAttachedOrPermitted(device: UsbDevice? = null) {
         if (!running.get()) return
-        if (device != null &&
-            (device.vendorId != RainbowIo4Protocol.VID || device.productId != RainbowIo4Protocol.PID)
-        ) {
-            return
+        if (device != null) {
+            val expectedMatches = when (options.controllerType) {
+                ControllerType.RAINBOW ->
+                    device.vendorId == RainbowIo4Protocol.VID && device.productId == RainbowIo4Protocol.PID
+
+                ControllerType.ONTROLLER ->
+                    device.vendorId == OntrollerProtocol.VID && device.productId == OntrollerProtocol.PID_WINUSB
+            }
+            if (!expectedMatches) return
         }
         tryOpenUsb()
     }
@@ -201,11 +207,17 @@ class RainbowBridgeEngine(
     @Synchronized
     private fun tryOpenUsb() {
         if (!running.get() || usbTransport != null) return
-        val devices = UsbIo4Transport.findRainbowDevices(usbManager)
+        val devices = when (options.controllerType) {
+            ControllerType.RAINBOW -> UsbIo4Transport.findRainbowDevices(usbManager)
+            ControllerType.ONTROLLER -> UsbOntrollerTransport.findOntrollerWinUsbDevices(usbManager)
+        }
         val dev = devices.firstOrNull { usbManager.hasPermission(it) }
         if (dev == null) {
             val msg = if (devices.isEmpty()) {
-                "Waiting for Rainbow IO4 (0CA3:0021)"
+                when (options.controllerType) {
+                    ControllerType.RAINBOW -> "Waiting for Rainbow IO4 (0CA3:0021)"
+                    ControllerType.ONTROLLER -> "Waiting for ONTROLLER WinUSB (0E8F:1216)"
+                }
             } else {
                 "Waiting for USB permission"
             }
@@ -214,13 +226,15 @@ class RainbowBridgeEngine(
         }
 
         try {
-            val transport = UsbIo4Transport.open(usbManager, dev)
+            val transport: ControllerTransport = when (options.controllerType) {
+                ControllerType.RAINBOW -> UsbIo4Transport.open(usbManager, dev)
+                ControllerType.ONTROLLER -> UsbOntrollerTransport.open(usbManager, dev)
+            }
             usbTransport = transport
             prevIo4State = null
             lastSentLever = null
-            transport.start(object : UsbIo4Transport.Listener {
-                override fun onInputReport(bytes: ByteArray, length: Int) {
-                    val state = RainbowIo4Protocol.parseInputReport(bytes, length) ?: return
+            transport.start(object : ControllerTransport.Listener {
+                override fun onInputState(state: RainbowIo4State) {
                     val total = inputCount.incrementAndGet()
                     val diff = MagekiProtocol.diffWithHysteresis(
                         prevIo4State,
@@ -278,15 +292,20 @@ class RainbowBridgeEngine(
     }
 
     fun readRainbowConfig(): RainbowManagerProtocol.RainbowManagerConfig? {
-        val transport = usbTransport ?: return null
+        val transport = usbTransport as? UsbIo4Transport ?: return null
         val raw = transport.readFeatureReport()
         return RainbowManagerProtocol.parseFeatureReport(raw)
     }
 
     fun writeRainbowConfig(config: RainbowManagerProtocol.RainbowManagerConfig): Boolean {
-        val transport = usbTransport ?: return false
+        val transport = usbTransport as? UsbIo4Transport ?: return false
         transport.writeFeatureReport(RainbowManagerProtocol.encodeFeaturePacket(config))
         return true
+    }
+
+    fun <T> withOntrollerOptionsClient(block: (OntrollerOptionsClient) -> T): T? {
+        val transport = usbTransport as? UsbOntrollerTransport ?: return null
+        return transport.withOptionsClient(block)
     }
 
     fun triggerManualAimeScan(durationMs: Long = 1000L): Boolean {
@@ -367,9 +386,9 @@ class RainbowBridgeEngine(
         onSnapshot(next)
     }
 
-    private fun enqueueLedReport(report: ByteArray) {
+    private fun enqueueLedChannels(channels: ByteArray) {
         ledLock.withLock {
-            latestLedReport = report
+            latestLedChannels = channels
             ledCondition.signalAll()
         }
     }
@@ -377,17 +396,17 @@ class RainbowBridgeEngine(
     private fun runLedWriterLoop() {
         while (running.get()) {
             val payload: ByteArray? = ledLock.withLock {
-                while (running.get() && latestLedReport == null) {
+                while (running.get() && latestLedChannels == null) {
                     try {
                         ledCondition.await(250L, TimeUnit.MILLISECONDS)
                     } catch (_: InterruptedException) {
                         return
                     }
                 }
-                latestLedReport.also { latestLedReport = null }
+                latestLedChannels.also { latestLedChannels = null }
             }
             if (payload != null) {
-                usbTransport?.writeLedReport(payload)
+                usbTransport?.writeLedChannels(payload)
             }
         }
     }
@@ -395,7 +414,7 @@ class RainbowBridgeEngine(
     override fun close() {
         if (!running.compareAndSet(true, false)) return
         ledLock.withLock {
-            latestLedReport = null
+            latestLedChannels = null
             ledCondition.signalAll()
         }
         reconnectThread?.interrupt()

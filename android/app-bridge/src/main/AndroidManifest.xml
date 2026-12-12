@@ -39,6 +39,10 @@
             android:name=".RainbowManagerActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".OntrollerOptionsActivity"
+            android:exported="false" />
+
         <service
             android:name=".BridgeForegroundService"
             android:exported="false"

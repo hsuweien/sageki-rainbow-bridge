@@ -23,12 +23,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  * LED Interrupt OUT completions never steal button/lever Input Reports.
  */
 class UsbIo4Transport(
-    val device: UsbDevice,
+    override val device: UsbDevice,
     private val connection: UsbDeviceConnection,
     private val hidInterface: UsbInterface,
     private val inEndpoint: UsbEndpoint,
     private val outEndpoint: UsbEndpoint?,
-) : Closeable {
+) : ControllerTransport {
 
     interface Listener {
         fun onInputReport(bytes: ByteArray, length: Int)
@@ -57,6 +57,19 @@ class UsbIo4Transport(
             throw IOException("Failed to initialize HID Interrupt IN UsbRequest")
         }
         interruptOutReady = outEndpoint != null && outRequest.initialize(connection, outEndpoint)
+    }
+
+    override fun start(listener: ControllerTransport.Listener) {
+        start(object : Listener {
+            override fun onInputReport(bytes: ByteArray, length: Int) {
+                val state = RainbowIo4Protocol.parseInputReport(bytes, length) ?: return
+                listener.onInputState(state)
+            }
+
+            override fun onDisconnected(reason: String) {
+                listener.onDisconnected(reason)
+            }
+        })
     }
 
     fun start(listener: Listener) {
@@ -117,6 +130,12 @@ class UsbIo4Transport(
             if (open.get()) {
                 listener.onDisconnected(t.message ?: t.javaClass.simpleName)
             }
+        }
+    }
+
+    override fun writeLedChannels(channels18: ByteArray) {
+        if (channels18.size == RainbowIo4Protocol.LED_CHANNEL_COUNT) {
+            writeLedReport(RainbowIo4Protocol.encodeLedReport(channels18))
         }
     }
 

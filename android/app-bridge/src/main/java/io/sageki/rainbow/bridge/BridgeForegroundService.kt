@@ -21,9 +21,11 @@ import androidx.core.content.ContextCompat
 import io.sageki.rainbow.core.BridgeOptions
 import io.sageki.rainbow.core.BridgeSnapshot
 import io.sageki.rainbow.core.CardButtonMode
+import io.sageki.rainbow.core.ControllerType
 import io.sageki.rainbow.core.MagekiConfig
 import io.sageki.rainbow.core.MagekiMode
 import io.sageki.rainbow.core.MagekiProtocol
+import io.sageki.rainbow.core.OntrollerOptionsClient
 import io.sageki.rainbow.core.RainbowBridgeEngine
 import io.sageki.rainbow.core.RainbowManagerProtocol
 import java.util.concurrent.CopyOnWriteArraySet
@@ -93,6 +95,8 @@ class BridgeForegroundService : Service() {
             }
 
             else -> {
+                val controllerName = intent?.getStringExtra(EXTRA_CONTROLLER_TYPE) ?: ControllerType.RAINBOW.name
+                val controllerType = runCatching { ControllerType.valueOf(controllerName) }.getOrDefault(ControllerType.RAINBOW)
                 val modeName = intent?.getStringExtra(EXTRA_MODE) ?: MagekiMode.TCP.name
                 val mode = runCatching { MagekiMode.valueOf(modeName) }.getOrDefault(MagekiMode.TCP)
                 val host = intent?.getStringExtra(EXTRA_HOST)?.takeIf { it.isNotBlank() } ?: "127.0.0.1"
@@ -121,6 +125,7 @@ class BridgeForegroundService : Service() {
                 }
                 restartEngine(
                     BridgeOptions(
+                        controllerType = controllerType,
                         mageki = MagekiConfig(mode, host, port),
                         ledEnabled = led,
                         invertLever = invert,
@@ -151,6 +156,9 @@ class BridgeForegroundService : Service() {
 
     fun writeRainbowConfigIfActive(config: RainbowManagerProtocol.RainbowManagerConfig): Boolean =
         engine?.writeRainbowConfig(config) == true
+
+    fun <T> withOntrollerOptionsIfActive(block: (OntrollerOptionsClient) -> T): T? =
+        engine?.withOntrollerOptionsClient(block)
 
     fun addSnapshotListener(listener: (BridgeSnapshot) -> Unit) {
         listeners.add(listener)
@@ -221,7 +229,7 @@ class BridgeForegroundService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_bridge)
-            .setContentTitle("SaGEKI Rainbow 控制器橋接中")
+            .setContentTitle("SaGEKI 控制器橋接中")
             .setContentText("$usbText | $magekiText")
             .setOngoing(true)
             .setContentIntent(openIntent)
@@ -233,6 +241,7 @@ class BridgeForegroundService : Service() {
         const val ACTION_STOP = "io.sageki.rainbow.bridge.STOP"
         const val ACTION_NOTIFY_USB_READY = "io.sageki.rainbow.bridge.USB_READY"
         const val ACTION_MANUAL_SCAN = "io.sageki.rainbow.bridge.MANUAL_SCAN"
+        const val EXTRA_CONTROLLER_TYPE = "controller_type"
         const val EXTRA_MODE = "mode"
         const val EXTRA_HOST = "host"
         const val EXTRA_PORT = "port"

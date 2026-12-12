@@ -237,4 +237,102 @@ class ProtocolTest {
         assertEquals(true, pass.update(5000L, physicalService = false, coinDown = true).serviceActive)
         assertEquals(false, pass.update(5100L, physicalService = false, coinDown = false).serviceActive)
     }
+
+    @Test
+    fun ontrollerProtocolInputAndLed() {
+        val liveIdle = byteArrayOf(0x44, 0x44, 0x54, 0x40, 0x00, 0x83.toByte(), 0xC0.toByte())
+        val parsedIdle = OntrollerProtocol.parseInputReport(liveIdle)
+        assertNotNull(parsedIdle)
+        assertEquals(0x83C0, parsedIdle!!.rawLever)
+        assertEquals((0x7FFF - 0x83C0).toShort(), parsedIdle.lever)
+        assertEquals(0, parsedIdle.opButtons)
+        assertEquals(0, parsedIdle.leftButtons)
+        assertEquals(0, parsedIdle.rightButtons)
+
+        assertNull(OntrollerProtocol.parseInputReport(byteArrayOf(0x00, 0x44, 0x54, 0, 0, 0, 0)))
+        assertNull(OntrollerProtocol.parseInputReport(byteArrayOf(0x44, 0x44, 0x54, 0, 0, 0)))
+
+        val allPressed = byteArrayOf(0x44, 0x44, 0x54, 0x3F, 0xFC.toByte(), 0x7F, 0xFF.toByte())
+        val parsedAll = OntrollerProtocol.parseInputReport(allPressed)!!
+        assertEquals(0.toShort(), parsedAll.lever)
+        assertEquals(
+            RainbowIo4Protocol.BTN_A or RainbowIo4Protocol.BTN_B or RainbowIo4Protocol.BTN_C or
+                RainbowIo4Protocol.BTN_SIDE or RainbowIo4Protocol.BTN_MENU,
+            parsedAll.leftButtons,
+        )
+        assertEquals(
+            RainbowIo4Protocol.BTN_A or RainbowIo4Protocol.BTN_B or RainbowIo4Protocol.BTN_C or
+                RainbowIo4Protocol.BTN_SIDE or RainbowIo4Protocol.BTN_MENU,
+            parsedAll.rightButtons,
+        )
+        assertEquals(RainbowIo4Protocol.OP_TEST or RainbowIo4Protocol.OP_COIN, parsedAll.opButtons)
+
+        val channels = ByteArray(18) { (it + 10).toByte() }
+        val ledPkt = OntrollerProtocol.encodeLedReport(channels)
+        assertEquals(33, ledPkt.size)
+        assertEquals('D'.code.toByte(), ledPkt[0])
+        assertEquals('L'.code.toByte(), ledPkt[1])
+        assertEquals(1.toByte(), ledPkt[2])
+        assertArrayEquals(channels, ledPkt.copyOfRange(3, 21))
+        assertArrayEquals(ByteArray(12), ledPkt.copyOfRange(21, 33))
+    }
+
+    @Test
+    fun ontrollerOptionsProtocolCodec() {
+        val req = OntrollerOptionsProtocol.buildRequestPacket(
+            OntrollerOptionsProtocol.CMD_MODE,
+            0x2A,
+            byteArrayOf(0x02, OntrollerOptionsProtocol.MODE_WINUSB.toByte()),
+        )
+        assertEquals(64, req.size)
+        assertEquals(4.toByte(), req[0])
+        assertEquals(OntrollerOptionsProtocol.CMD_MODE.toByte(), req[1])
+        assertEquals(0x2A.toByte(), req[2])
+        val parsedPayload = OntrollerOptionsProtocol.parseResponsePacket(req, OntrollerOptionsProtocol.CMD_MODE, 0x2A)!!
+        assertArrayEquals(byteArrayOf(0x02, 0x00), parsedPayload)
+
+        val liveGlobal = byteArrayOf(0x01, 0x00, 0x64, 0x64, 0x00, 0x00, 0x01)
+        val g = OntrollerOptionsProtocol.parseGlobalConfig(liveGlobal)!!
+        assertEquals(true, g.outputLight)
+        assertEquals(false, g.bulbsEffect)
+        assertEquals(100, g.buttonBrightness)
+        assertEquals(100, g.wadBrightness)
+        assertEquals(0, g.wadLightMode)
+        assertEquals(0, g.buttonLightMode)
+        assertEquals(1, g.menuProtectionSec)
+        assertArrayEquals(liveGlobal, OntrollerOptionsProtocol.encodeGlobalConfig(g))
+
+        val calib = OntrollerOptionsProtocol.parseLeverCalibration(byteArrayOf(0x02, 0xF8.toByte(), 0x04, 0xEC.toByte()))!!
+        assertEquals(0x02F8, calib.min)
+        assertEquals(0x04EC, calib.max)
+
+        val livePollBytes = ByteArray(32)
+        livePollBytes[18] = 0x83.toByte()
+        livePollBytes[19] = 0xC0.toByte()
+        val poll = OntrollerOptionsProtocol.parseLivePoll(livePollBytes)!!
+        assertEquals(0x83C0, poll.rawLever)
+
+        val colors = listOf(
+            RainbowManagerProtocol.RgbColor(255, 0, 0),
+            RainbowManagerProtocol.RgbColor(0, 255, 0),
+            RainbowManagerProtocol.RgbColor(0, 0, 255),
+            RainbowManagerProtocol.RgbColor(255, 255, 255),
+        )
+        val encodedColors = OntrollerOptionsProtocol.encodeColorGroup4(colors)
+        assertEquals(48, encodedColors.size)
+        val decodedColors = OntrollerOptionsProtocol.parseColorGroup4(encodedColors)!!
+        assertEquals(colors, decodedColors)
+
+        val lightTestRed = OntrollerOptionsProtocol.encodeLightTestPayload(OntrollerOptionsProtocol.LightTestColor.RED)
+        assertEquals(33, lightTestRed.size)
+        assertEquals('D'.code.toByte(), lightTestRed[0])
+        assertEquals('L'.code.toByte(), lightTestRed[1])
+        assertEquals(1.toByte(), lightTestRed[2])
+        assertEquals(0xFF.toByte(), lightTestRed[3])
+        assertEquals(0.toByte(), lightTestRed[4])
+        assertEquals(0.toByte(), lightTestRed[5])
+
+        assertEquals("S", OntrollerOptionsProtocol.hidKeyLabel(0x16))
+        assertEquals("Enter", OntrollerOptionsProtocol.hidKeyLabel(0x28))
+    }
 }

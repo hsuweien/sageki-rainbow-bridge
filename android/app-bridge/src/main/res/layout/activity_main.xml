@@ -24,7 +24,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
             android:alpha="0.78"
-            android:text="Rainbow-ONGEKI-2 (IO4) → SaGEKI Mageki  ·  v0.5.0"
+            android:text="Rainbow / ONTROLLER → SaGEKI Mageki  ·  v0.6.0"
             android:textSize="13sp" />
 
         <LinearLayout
@@ -41,6 +41,28 @@
                 android:text="連線設定"
                 android:textSize="15sp"
                 android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="手台類型 (IO)"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <Spinner
+                    android:id="@+id/spinnerController"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:layout_weight="1" />
+            </LinearLayout>
 
             <RadioGroup
                 android:id="@+id/radioMode"
@@ -255,7 +277,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:lineSpacingExtra="3dp"
-                android:text="1. 適用手台：Rainbow-ONGEKI-2（IO4 魔改韌體 0CA3:0021），可在上方「Rainbow Manager 手台配置中心」切換 IO4 模式、校準搖桿與調整燈效。\n2. 連線步驟：接上 OTG → 點「請求 USB 權限 / 掃描手台」並允許 → IP 維持 127.0.0.1（要讓其他裝置連可改 0.0.0.0，可用 IP 見上方自動偵測）→「啟動橋接服務」。\n3. SaGEKI 設定：將遊戲 Mageki 設為 TCP、位址 127.0.0.1、Port 4354。\n4. 刷卡與投幣：填入 20 位 Aime 卡號後，短按手台 COIN 鍵為原本投幣功能，長按 COIN 鍵 0.5 秒（或點「手動刷卡」）即模擬刷卡；長玩建議將本 App 電池設為「無限制」。"
+                android:text="1. 支援手台（可在上方「手台類型」下拉切換）：\n   • Rainbow（0CA3:0021）：透過「Rainbow Manager」切換 IO4 模式與調整設定。\n   • ONTROLLER（0E8F:1216）：透過「ONTROLLER 設定中心」切換 WINUSB 模式與調整設定；預設 FN1 = TEST、FN2 = COIN/SERVICE。\n2. 連線步驟：接上 OTG → 點「請求 USB 權限 / 掃描手台」並允許 → IP 維持 127.0.0.1（本機 SaGEKI；若給同網段裝置使用可填入上方偵測到的區網 IP）→「啟動橋接服務」。\n3. SaGEKI 設定：將遊戲 Mageki 設為 TCP、位址 127.0.0.1、Port 4354。\n4. 刷卡與投幣：填入 20 位 Aime 卡號後，短按手台 COIN / FN2 鍵為原本投幣/Service 功能，長按 0.5 秒（或點「手動刷卡」）即模擬刷卡；長玩建議將本 App 電池設為「無限制」。"
                 android:textSize="12sp" />
 
             <TextView
