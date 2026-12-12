@@ -38,9 +38,28 @@ jobs:
             :io4-mageki-core:testDebugUnitTest \
             :app-bridge:assembleDebug \
             :xposed-npatch-module:assembleDebug 2>&1 | tee /tmp/gradle-build.log; then
-            grep -E '^(e: |FAILURE:|Execution failed|\* What went wrong:|> )' /tmp/gradle-build.log | head -n 25 | while IFS= read -r line; do
-              echo "::error::$line"
-            done
+            python3 - <<'PY'
+          import pathlib
+          lines = pathlib.Path("/tmp/gradle-build.log").read_text(errors="replace").splitlines()
+          def emit(title, body):
+              body = body.strip()
+              if not body:
+                  return
+              enc = body.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+              print(f"::error title={title}::{enc[:3500]}")
+          failed = [l for l in lines if l.startswith("> Task ") and "FAILED" in l]
+          if failed:
+              emit("Failed Gradle Tasks", "\n".join(failed))
+          errs = [l for l in lines if l.startswith("e: ") or "error:" in l.lower()]
+          if errs:
+              emit("Compiler Errors", "\n".join(errs[:40]))
+          idx = next((i for i, l in enumerate(lines) if l.startswith("FAILURE:")), -1)
+          if idx != -1:
+              exc = next((i for i in range(idx, len(lines)) if lines[i].startswith("* Exception is:")), len(lines))
+              emit("Gradle Failure Summary", "\n".join(lines[idx:min(len(lines), exc + 25)]))
+          else:
+              emit("Gradle Log Tail", "\n".join(lines[-40:]))
+          PY
             exit 1
           fi
 
