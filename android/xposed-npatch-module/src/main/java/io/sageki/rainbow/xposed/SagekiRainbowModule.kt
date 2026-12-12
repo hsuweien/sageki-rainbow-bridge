@@ -57,6 +57,7 @@ class SagekiRainbowModule : XposedModule() {
                 val activity = chain.thisObject as? Activity
                 if (activity != null) {
                     startForActivity(activity)
+                    LunaticFixNative.installIfNeeded(activity)
                 }
                 result
             }

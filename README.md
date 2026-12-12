@@ -102,6 +102,6 @@ python -m tools.mageki_bridge_pc --dump
 4. 打開原版 **SaGEKI → 設定 → Mageki**，選 **TCP**、`127.0.0.1`、`4354`，即可直接遊玩。（註：已透過反組譯確認 `SaGEKI 20261028-100608` 的 `RunUdp` 存在固定傳入 `null` 目標位址的 Bug，請使用 **TCP** 模式。）
 
 ### 方式 B：NPatch 模組（`xposed-npatch-module`）
-1. 以 NPatch 搭配 `xposed-npatch-module-debug.apk` 修補 SaGEKI（或先做空包測試確認 `SGAuth` 與 `OngekiData` 正常）。
+1. 以 NPatch 搭配 `xposed-npatch-module-debug.apk`（`v0.2.0` 起內建 ARM64 IL2CPP Inline Hook，自動修補 **Lunatic / Re:Master 白譜**在 `CollabRelayGameShell.TryBeginNativeDirectoryJoin` / `ApplicationMU3.readCollabRelaySong` 傳入 `0~3` 難度導致無法加入聯機房間的 Bug）修補 SaGEKI（或先做空包測試確認 `SGAuth` 與 `OngekiData` 正常）。
 2. 在 SaGEKI 設定將 Mageki 設為 **TCP**、`127.0.0.1`、`4354`。
-3. 進入遊戲時模組會自動接管 USB、啟動本機橋接並屏蔽手台複合鍵盤介面產生的系統按鍵干擾。
+3. 進入遊戲時模組會自動接管 USB、啟動本機橋接、屏蔽手台複合鍵盤介面產生的系統按鍵干擾，並在 `libil2cpp.so` 載入後安裝白譜修補 Hook（可用 `adb logcat -s SagekiLunaticFix` 確認 Hook 啟用與難度修正紀錄）。

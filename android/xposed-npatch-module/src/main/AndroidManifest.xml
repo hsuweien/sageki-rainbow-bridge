@@ -9,7 +9,7 @@
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="Bridges Rainbow-ONGEKI-2 IO4 USB HID to SaGEKI built-in Mageki protocol (127.0.0.1)" />
+            android:value="Bridges Rainbow-ONGEKI-2 IO4 USB HID to SaGEKI built-in Mageki protocol (127.0.0.1) and fixes Lunatic/Re:Master Collab Relay joining" />
         <meta-data
             android:name="xposedminversion"
             android:value="93" />
