@@ -94,14 +94,14 @@ class BridgeForegroundService : Service() {
             else -> {
                 val modeName = intent?.getStringExtra(EXTRA_MODE) ?: MagekiMode.TCP.name
                 val mode = runCatching { MagekiMode.valueOf(modeName) }.getOrDefault(MagekiMode.TCP)
-                val host = intent?.getStringExtra(EXTRA_HOST)?.takeIf { it.isNotBlank() } ?: "127.0.0.1"
+                val host = intent?.getStringExtra(EXTRA_HOST)?.takeIf { it.isNotBlank() } ?: "0.0.0.0"
                 val port = intent?.getIntExtra(EXTRA_PORT, MagekiProtocol.DEFAULT_PORT)
                     ?: MagekiProtocol.DEFAULT_PORT
                 val led = intent?.getBooleanExtra(EXTRA_LED_ENABLED, true) ?: true
                 val invert = intent?.getBooleanExtra(EXTRA_INVERT_LEVER, false) ?: false
                 val aimeCode = intent?.getStringExtra(EXTRA_AIME_CODE) ?: ""
-                val cardModeName = intent?.getStringExtra(EXTRA_CARD_BUTTON_MODE) ?: CardButtonMode.COIN_OR_SERVICE.name
-                val cardMode = runCatching { CardButtonMode.valueOf(cardModeName) }.getOrDefault(CardButtonMode.COIN_OR_SERVICE)
+                val cardModeName = intent?.getStringExtra(EXTRA_CARD_BUTTON_MODE) ?: CardButtonMode.COIN.name
+                val cardMode = runCatching { CardButtonMode.valueOf(cardModeName) }.getOrDefault(CardButtonMode.COIN)
 
                 val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
@@ -209,7 +209,7 @@ class BridgeForegroundService : Service() {
             PendingIntent.FLAG_IMMUTABLE,
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+            .setSmallIcon(R.drawable.ic_stat_bridge)
             .setContentTitle("SaGEKI Rainbow 控制器橋接中")
             .setContentText("$usbText | $magekiText")
             .setOngoing(true)

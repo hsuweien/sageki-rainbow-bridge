@@ -23,17 +23,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:alpha="0.8"
-            android:text="Rainbow-ONGEKI-2 (IO4) → SaGEKI Mageki"
+            android:alpha="0.78"
+            android:text="Rainbow-ONGEKI-2 (IO4) → SaGEKI Mageki  ·  v0.3.0"
             android:textSize="13sp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:alpha="0.7"
-            android:text="作者：hsuweien  ·  v0.2.0"
-            android:textSize="12sp" />
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -76,42 +68,16 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
+                android:gravity="center_vertical"
                 android:orientation="horizontal">
 
-                <Button
-                    android:id="@+id/btnPresetLocal"
-                    style="?android:attr/buttonBarButtonStyle"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="本機 127.0.0.1"
-                    android:textSize="12sp" />
-
-                <Button
-                    android:id="@+id/btnPresetLan"
-                    style="?android:attr/buttonBarButtonStyle"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:layout_weight="1"
-                    android:text="熱點 / 區網 0.0.0.0"
-                    android:textSize="12sp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:orientation="horizontal">
-
-                <EditText
-                    android:id="@+id/editHost"
+                <TextView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="2"
-                    android:hint="Host"
-                    android:inputType="text"
-                    android:text="127.0.0.1" />
+                    android:fontFamily="monospace"
+                    android:text="監聽位址：0.0.0.0（固定）"
+                    android:textSize="13sp" />
 
                 <EditText
                     android:id="@+id/editPort"
@@ -124,22 +90,48 @@
                     android:text="4354" />
             </LinearLayout>
 
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="偵測到的可用 IP："
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnRefreshIps"
+                    style="?android:attr/buttonBarButtonStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minHeight="36dp"
+                    android:text="重新整理"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
             <TextView
                 android:id="@+id/txtLocalIps"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:alpha="0.85"
+                android:layout_marginTop="2dp"
+                android:alpha="0.88"
                 android:fontFamily="monospace"
-                android:paddingVertical="2dp"
-                android:text="本機 / 熱點 IP（點此重新整理）：偵測中..."
+                android:lineSpacingExtra="2dp"
+                android:text="127.0.0.1（本機 SaGEKI 推薦）"
+                android:textIsSelectable="true"
                 android:textSize="12sp" />
 
             <androidx.appcompat.widget.SwitchCompat
                 android:id="@+id/switchLed"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="10dp"
                 android:checked="true"
                 android:text="啟用 18 通道按鍵燈效回傳" />
 
@@ -155,21 +147,21 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:checked="true"
-                android:text="COIN / SERVICE 鍵模擬刷卡" />
+                android:text="手台 COIN 鍵模擬刷卡" />
 
             <androidx.appcompat.widget.SwitchCompat
                 android:id="@+id/switchKeepScreenOn"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:checked="false"
-                android:text="保持螢幕常亮 (熱點防休眠)" />
+                android:text="保持螢幕常亮" />
 
             <EditText
                 android:id="@+id/editAimeCode"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:hint="20位 Aime 卡號 (供 COIN/SERVICE 鍵刷卡)"
+                android:hint="20位 Aime 卡號 (供手台 COIN 鍵刷卡)"
                 android:inputType="number"
                 android:maxLength="24" />
 
@@ -273,7 +265,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:lineSpacingExtra="3dp"
-                android:text="1. 適用手台：Rainbow-ONGEKI-2（IO4 魔改韌體 0CA3:0021），使用前請先切換為 IO4 模式，建議搭配外接供電 Type-C Hub。\n2. 本機 Android 遊玩：接上 OTG → 點「請求 USB 權限 / 掃描手台」並允許 → 點「本機 127.0.0.1」→「啟動橋接服務」→ 進 SaGEKI 將 Mageki 設為 TCP、127.0.0.1、Port 4354。\n3. 給 iPad / iPhone 遊玩（熱點模式）：Android 開啟 5 GHz 個人熱點並開啟「保持螢幕常亮」→ Host 點「熱點 / 區網 0.0.0.0」（若感覺無線抖動可關閉燈效回傳）→ iPad 連熱點並在 SaGEKI 輸入上方顯示的熱點 IP 與 Port 4354。\n4. 刷卡方式：輸入 20 位 Aime 卡號後，按手台 COIN / SERVICE 鍵或點「手動刷卡」。\n5. 防斷線建議：至手機「設定 → 應用程式 → SaGEKI Rainbow Bridge → 電池」設為「無限制」。"
+                android:text="1. 適用手台：Rainbow-ONGEKI-2（IO4 魔改韌體 0CA3:0021），使用前請先切換為 IO4 模式，建議搭配外接供電 Type-C Hub。\n2. 連線步驟：接上 OTG → 點「請求 USB 權限 / 掃描手台」並允許 → 點「啟動橋接服務」（固定監聽 0.0.0.0:4354）。\n3. SaGEKI 設定：在遊戲控制設定將 Mageki 設為 TCP、位址填 127.0.0.1（同機遊玩最穩，也可填上方偵測到的區網 IP）、Port 4354。\n4. 刷卡與防斷線：填入 20 位 Aime 卡號後，按手台背面 COIN 鍵（或點「手動刷卡」）即可刷卡；長玩建議將本 App 電池設為「無限制」。"
                 android:textSize="12sp" />
 
             <TextView
@@ -282,7 +274,7 @@
                 android:layout_marginTop="8dp"
                 android:alpha="0.85"
                 android:autoLink="web"
-                android:text="作者：hsuweien\nGitHub：https://github.com/hsuweien/sageki-rainbow-bridge"
+                android:text="GitHub：https://github.com/hsuweien/sageki-rainbow-bridge"
                 android:textSize="12sp" />
         </LinearLayout>
 

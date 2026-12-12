@@ -14,6 +14,7 @@ android/.idea/
 *.iml
 *.keystore
 *.jks
+github-secrets.txt
 
 # OS
 .DS_Store

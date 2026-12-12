@@ -40,7 +40,6 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var radioTcp: RadioButton
     private lateinit var radioUdp: RadioButton
-    private lateinit var editHost: EditText
     private lateinit var editPort: EditText
     private lateinit var switchLed: SwitchCompat
     private lateinit var switchInvertLever: SwitchCompat
@@ -112,7 +111,6 @@ class MainActivity : AppCompatActivity() {
 
         radioTcp = findViewById(R.id.radioTcp)
         radioUdp = findViewById(R.id.radioUdp)
-        editHost = findViewById(R.id.editHost)
         editPort = findViewById(R.id.editPort)
         switchLed = findViewById(R.id.switchLed)
         switchInvertLever = findViewById(R.id.switchInvertLever)
@@ -128,14 +126,9 @@ class MainActivity : AppCompatActivity() {
         refreshLocalIps()
         requestNotificationPermissionIfNeeded()
 
-        findViewById<Button>(R.id.btnPresetLocal).setOnClickListener {
-            editHost.setText("127.0.0.1")
-        }
-        findViewById<Button>(R.id.btnPresetLan).setOnClickListener {
-            editHost.setText("0.0.0.0")
+        findViewById<Button>(R.id.btnRefreshIps).setOnClickListener {
             refreshLocalIps()
         }
-        txtLocalIps.setOnClickListener { refreshLocalIps() }
         switchKeepScreenOn.setOnCheckedChangeListener { _, isChecked ->
             applyKeepScreenOn(isChecked)
             savePrefs()
@@ -202,7 +195,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun startBridgeService() {
         val mode = if (radioUdp.isChecked) MagekiMode.UDP else MagekiMode.TCP
-        val host = editHost.text.toString().trim().ifEmpty { "127.0.0.1" }
+        val host = if (mode == MagekiMode.UDP) "127.0.0.1" else "0.0.0.0"
         val port = editPort.text.toString().toIntOrNull()?.coerceIn(1, 65535)
             ?: MagekiProtocol.DEFAULT_PORT
 
@@ -216,7 +209,7 @@ class MainActivity : AppCompatActivity() {
             putExtra(BridgeForegroundService.EXTRA_AIME_CODE, editAimeCode.text.toString().trim())
             putExtra(
                 BridgeForegroundService.EXTRA_CARD_BUTTON_MODE,
-                if (switchCardButton.isChecked) CardButtonMode.COIN_OR_SERVICE.name else CardButtonMode.OFF.name,
+                if (switchCardButton.isChecked) CardButtonMode.COIN.name else CardButtonMode.OFF.name,
             )
         }
         ContextCompat.startForegroundService(this, intent)
@@ -294,7 +287,6 @@ class MainActivity : AppCompatActivity() {
         val isUdp = prefs.getString("mode", "TCP") == "UDP"
         radioUdp.isChecked = isUdp
         radioTcp.isChecked = !isUdp
-        editHost.setText(prefs.getString("host", "127.0.0.1"))
         editPort.setText(prefs.getInt("port", MagekiProtocol.DEFAULT_PORT).toString())
         switchLed.isChecked = prefs.getBoolean("led", true)
         switchInvertLever.isChecked = prefs.getBoolean("invert_lever", false)
@@ -308,7 +300,6 @@ class MainActivity : AppCompatActivity() {
     private fun savePrefs() {
         getSharedPreferences("rainbow_bridge_prefs", MODE_PRIVATE).edit()
             .putString("mode", if (radioUdp.isChecked) "UDP" else "TCP")
-            .putString("host", editHost.text.toString().trim().ifEmpty { "127.0.0.1" })
             .putInt("port", editPort.text.toString().toIntOrNull() ?: MagekiProtocol.DEFAULT_PORT)
             .putBoolean("led", switchLed.isChecked)
             .putBoolean("invert_lever", switchInvertLever.isChecked)
@@ -337,10 +328,11 @@ class MainActivity : AppCompatActivity() {
                 .distinct()
         }.getOrDefault(emptyList())
 
-        txtLocalIps.text = if (ips.isEmpty()) {
-            "本機 / 熱點 IP（點此重新整理）：未偵測到區網 IP"
-        } else {
-            "本機 / 熱點 IP（點此重新整理）：${ips.joinToString(", ")}"
+        txtLocalIps.text = buildString {
+            append("127.0.0.1（本機 SaGEKI 推薦）")
+            for (ip in ips) {
+                append('\n').append(ip)
+            }
         }
     }
 
@@ -355,6 +347,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
-        private const val ACTION_USB_PERMISSION = "io.sageki.rainbow.bridge.USB_PERMISSION"
+        private const val ACTION_USB_PERMISSION = "app.SaGEKI.RainbowBridge.USB_PERMISSION"
     }
 }

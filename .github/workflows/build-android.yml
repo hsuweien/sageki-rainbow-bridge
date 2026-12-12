@@ -32,12 +32,24 @@ jobs:
           gradle-version: "8.11.1"
 
       - name: Run core unit tests & assemble APKs
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -o pipefail
-          if ! gradle -p android --no-daemon --stacktrace --console=plain \
-            :io4-mageki-core:testDebugUnitTest \
-            :app-bridge:assembleDebug \
-            :xposed-npatch-module:assembleDebug 2>&1 | tee /tmp/gradle-build.log; then
+          TASKS=":io4-mageki-core:testDebugUnitTest :app-bridge:assembleDebug :xposed-npatch-module:assembleDebug"
+          trap 'rm -f /tmp/release-keystore.jks' EXIT
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/release-keystore.jks
+            export ANDROID_KEYSTORE_PATH=/tmp/release-keystore.jks
+            TASKS="$TASKS :app-bridge:assembleRelease"
+            echo "Release signing configured; building signed release APK."
+          else
+            echo "Release keystore secrets not configured; building debug APKs only."
+          fi
+          if ! gradle -p android --no-daemon --stacktrace --console=plain $TASKS 2>&1 | tee /tmp/gradle-build.log; then
             python3 - <<'PY'
           import pathlib
           lines = pathlib.Path("/tmp/gradle-build.log").read_text(errors="replace").splitlines()
@@ -68,5 +80,6 @@ jobs:
         with:
           name: sageki-rainbow-android-apks
           path: |
+            android/app-bridge/build/outputs/apk/release/*.apk
             android/app-bridge/build/outputs/apk/debug/*.apk
             android/xposed-npatch-module/build/outputs/apk/debug/*.apk

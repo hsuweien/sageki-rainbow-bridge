@@ -1,6 +1,6 @@
 # SaGEKI × Rainbow-ONGEKI-2 原生控制器專案
 
-**作者 / Author**：`hsuweien`
+GitHub：https://github.com/hsuweien/sageki-rainbow-bridge
 
 本專案致力於讓 **Rainbow-ONGEKI-2（魔改 IO4 韌體）** 在 **Android** 平台上以原生手台方式遊玩 **SaGEKI (`jp.anontokyo.SaGEKI`)**。
 
@@ -93,13 +93,10 @@ python -m tools.mageki_bridge_pc --dump
 
 ## 3. 手機端使用方式
 
-### 方式 A：獨立橋接 App（`app-bridge`，推薦優先測試）
-1. 安裝 `app-bridge-debug.apk` 並接上 OTG + Rainbow-ONGEKI-2（請先用 RainbowManagerJS 確認手台處於 **IO4 模式**，且建議使用帶 PD 供電的 Type-C Hub 避免 70 顆燈珠造成 OTG 掉電）。
-2. 在橋接 App 內點 **請求 USB 權限 / 掃描手台** → 點「**本機 127.0.0.1**」→ **啟動橋接服務**（確認畫面上 `USB 裝置: 已連線`）。
-3. 打開原版 **SaGEKI → 設定 → Mageki**，選 **TCP**、`127.0.0.1`、`4354`，即可直接遊玩。
-4. **給 iPad / iPhone 透過熱點遊玩（`v0.2.0` 起）**：
-   - Android 開啟 **5 GHz 個人熱點**、在橋接 App 勾選「**保持螢幕常亮**」並點「**熱點 / 區網 0.0.0.0**」（若遇無線抖動可關閉燈效回傳）。
-   - 讓 iPad / iPhone 連上該熱點，並在 iOS 版 SaGEKI 的 Mageki **TCP** 填入畫面上顯示的 **本機 / 熱點 IP** 與 Port `4354`。（註：已透過反組譯確認 `SaGEKI 20261028-100608` 的 `RunUdp` 存在固定傳入 `null` 目標位址的 Bug，請使用 **TCP** 模式。）
+### 方式 A：獨立橋接 App（`app.SaGEKI.RainbowBridge`，推薦優先測試）
+1. 安裝簽名版 `app-bridge-release.apk`（若尚未設定 GitHub Secrets 則為 `app-bridge-debug.apk`），並接上 OTG + Rainbow-ONGEKI-2（請先確認手台處於 **IO4 模式**，建議使用帶 PD 供電的 Type-C Hub 避免 70 顆燈珠造成 OTG 掉電）。
+2. 在橋接 App 內點 **請求 USB 權限 / 掃描手台** → 填入 20 位 Aime 卡號（開啟「**手台 COIN 鍵模擬刷卡**」）→ 點 **啟動橋接服務**（固定監聽 `0.0.0.0:4354`，畫面會顯示本機 `127.0.0.1` 與區網可用 IP）。
+3. 打開原版 **SaGEKI → 設定 → Mageki**，選 **TCP**、`127.0.0.1`、`4354`，即可直接遊玩。（註：已透過反組譯確認 `SaGEKI 20261028-100608` 的 `RunUdp` 存在固定傳入 `null` 目標位址的 Bug，請使用 **TCP** 模式。）
 
 ### 方式 B：NPatch 模組（`xposed-npatch-module`）
 1. 以 NPatch 搭配 `xposed-npatch-module-debug.apk` 修補 SaGEKI（或先做空包測試確認 `SGAuth` 與 `OngekiData` 正常）。
