@@ -42,7 +42,7 @@ jobs:
           TASKS=":io4-mageki-core:testDebugUnitTest :app-bridge:assembleDebug :xposed-npatch-module:assembleDebug"
           SIGNED_RELEASE=0
           trap 'rm -f /tmp/release-keystore.jks' EXIT
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEYSTORE_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/release-keystore.jks
             export ANDROID_KEYSTORE_PATH=/tmp/release-keystore.jks
             TASKS="$TASKS :app-bridge:assembleRelease"
