@@ -90,6 +90,23 @@ object MagekiProtocol {
         }
     }
 
+    fun encodeScanFeliCa(
+        idm: ByteArray,
+        pmm: ByteArray,
+        systemCode: ByteArray = byteArrayOf(0x00, 0x03),
+    ): ByteArray {
+        require(idm.size == 8) { "FeliCa IDm must be 8 bytes" }
+        require(pmm.size == 8) { "FeliCa PMm must be 8 bytes" }
+        require(systemCode.size == 2) { "FeliCa SystemCode must be 2 bytes" }
+        return ByteArray(20).apply {
+            this[0] = MSG_SCAN.toByte()
+            this[1] = 2
+            System.arraycopy(idm, 0, this, 2, 8)
+            System.arraycopy(pmm, 0, this, 10, 8)
+            System.arraycopy(systemCode, 0, this, 18, 2)
+        }
+    }
+
     fun encodeTest(pressed: Boolean): ByteArray =
         byteArrayOf(MSG_TEST.toByte(), if (pressed) 1 else 0)
 

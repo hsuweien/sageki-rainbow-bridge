@@ -44,6 +44,7 @@ import io.sageki.rainbow.core.MagekiMode
 import io.sageki.rainbow.core.MagekiProtocol
 import io.sageki.rainbow.core.UsbIo4Transport
 import io.sageki.rainbow.core.UsbOntrollerTransport
+import io.sageki.rainbow.core.UsbSerialTransport
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import kotlin.math.roundToInt
@@ -59,6 +60,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchLed: SwitchCompat
     private lateinit var switchInvertLever: SwitchCompat
     private lateinit var switchCardButton: SwitchCompat
+    private lateinit var switchCardReader: SwitchCompat
     private lateinit var switchKeepScreenOn: SwitchCompat
     private lateinit var editAimeCode: EditText
     private lateinit var txtLocalIps: TextView
@@ -69,6 +71,7 @@ class MainActivity : AppCompatActivity() {
     private var bridgeService: BridgeForegroundService? = null
     private var serviceBound = false
     private var receiverRegistered = false
+    private var lastSyncedReaderCode: String = ""
     private val mainHandler = Handler(Looper.getMainLooper())
     private var ipRefreshRunning = false
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -109,6 +112,13 @@ class MainActivity : AppCompatActivity() {
                     action = BridgeForegroundService.ACTION_NOTIFY_USB_READY
                 }
                 startService(notifyIntent)
+                if (selectedControllerType() == ControllerType.RAINBOW && switchCardReader.isChecked) {
+                    val usbManager = getSystemService(UsbManager::class.java)
+                    if (requestCardReaderUsbPermissionIfNeeded(usbManager)) {
+                        txtStatus.text = "狀態：已取得 USB 權限，請再允許讀卡機 USB 權限"
+                        return
+                    }
+                }
                 txtStatus.text = "狀態：已取得 USB 權限"
             } else {
                 txtStatus.text = "狀態：使用者拒絕 USB 權限"
@@ -144,6 +154,7 @@ class MainActivity : AppCompatActivity() {
         switchLed = findViewById(R.id.switchLed)
         switchInvertLever = findViewById(R.id.switchInvertLever)
         switchCardButton = findViewById(R.id.switchCardButton)
+        switchCardReader = findViewById(R.id.switchCardReader)
         switchKeepScreenOn = findViewById(R.id.switchKeepScreenOn)
         editAimeCode = findViewById(R.id.editAimeCode)
         txtLocalIps = findViewById(R.id.txtLocalIps)
@@ -201,9 +212,11 @@ class MainActivity : AppCompatActivity() {
             if (MagekiProtocol.parseAimeAccessCode(code) == null) {
                 txtStatus.text = "狀態：請先輸入正確的 20 位 Aime 卡號"
             } else {
+                savePrefs()
                 startService(
                     Intent(this, BridgeForegroundService::class.java).apply {
                         action = BridgeForegroundService.ACTION_MANUAL_SCAN
+                        putExtra(BridgeForegroundService.EXTRA_AIME_CODE, code)
                     },
                 )
             }
@@ -269,6 +282,7 @@ class MainActivity : AppCompatActivity() {
                 BridgeForegroundService.EXTRA_CARD_BUTTON_MODE,
                 if (switchCardButton.isChecked) CardButtonMode.COIN.name else CardButtonMode.OFF.name,
             )
+            putExtra(BridgeForegroundService.EXTRA_CARD_READER_ENABLED, switchCardReader.isChecked)
         }
         ContextCompat.startForegroundService(this, intent)
     }
@@ -288,11 +302,13 @@ class MainActivity : AppCompatActivity() {
             ControllerType.RAINBOW -> {
                 btnOpenManager.text = "Rainbow Manager 手台配置中心（模式／校準／燈效）"
                 switchCardButton.text = "長按手台 COIN 鍵模擬刷卡（短按投幣）"
+                switchCardReader.visibility = View.VISIBLE
             }
 
             ControllerType.ONTROLLER -> {
                 btnOpenManager.text = "ONTROLLER 設定中心（模式／燈效／校準／按鍵）"
                 switchCardButton.text = "長按 FN2 鍵模擬刷卡（短按 COIN/SERVICE，FN1=TEST）"
+                switchCardReader.visibility = View.GONE
             }
         }
     }
@@ -319,6 +335,16 @@ class MainActivity : AppCompatActivity() {
             return
         }
         grantOrRequestUsbPermission(usbManager, devices.first())
+        if (usbManager.hasPermission(devices.first()) && switchCardReader.isChecked) {
+            requestCardReaderUsbPermissionIfNeeded(usbManager)
+        }
+    }
+
+    private fun requestCardReaderUsbPermissionIfNeeded(usbManager: UsbManager): Boolean {
+        val serialDev = UsbSerialTransport.findCandidateSerialDevices(usbManager)
+            .firstOrNull { !usbManager.hasPermission(it) } ?: return false
+        requestUsbPermissionPrompt(usbManager, serialDev)
+        return true
     }
 
     private fun requestOntrollerUsbPermission(usbManager: UsbManager) {
@@ -335,6 +361,16 @@ class MainActivity : AppCompatActivity() {
             return
         }
         grantOrRequestUsbPermission(usbManager, devices.first())
+        if (usbManager.hasPermission(devices.first()) && switchCardReader.isChecked) {
+            requestCardReaderUsbPermissionIfNeeded(usbManager)
+        }
+    }
+
+    private fun requestCardReaderUsbPermissionIfNeeded(usbManager: UsbManager): Boolean {
+        val serialDev = UsbSerialTransport.findCandidateSerialDevices(usbManager)
+            .firstOrNull { !usbManager.hasPermission(it) } ?: return false
+        requestUsbPermissionPrompt(usbManager, serialDev)
+        return true
     }
 
     private fun grantOrRequestUsbPermission(usbManager: UsbManager, dev: UsbDevice) {
@@ -364,6 +400,19 @@ class MainActivity : AppCompatActivity() {
         val statusLines = buildString {
             appendLine("服務運行: ${if (snap.running) "ON" else "OFF"}")
             appendLine("USB 裝置: ${if (snap.usbConnected) "已連線 (${snap.deviceName})" else "未連線"}")
+            if (selectedControllerType() == ControllerType.RAINBOW ||
+                snap.cardReaderConnected ||
+                snap.cardReaderStatus.isNotBlank()
+            ) {
+                val readerLabel = when {
+                    snap.cardReaderConnected && snap.cardReaderStatus.isNotBlank() ->
+                        "已連線 (${snap.cardReaderStatus})"
+                    snap.cardReaderConnected -> "已連線"
+                    snap.cardReaderStatus.isNotBlank() -> snap.cardReaderStatus
+                    else -> "未連線"
+                }
+                appendLine("讀卡機  : $readerLabel")
+            }
             appendLine("Mageki  : ${if (snap.magekiConnected) "已連線 SaGEKI" else "等待連線"}")
             appendLine("封包計數: IN=${snap.inputPackets} / LED=${snap.ledPackets}")
             if (!snap.lastError.isNullOrBlank()) {
@@ -371,6 +420,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
         txtStatus.text = statusLines
+
+        if (snap.activeAimeCode.isNotBlank() && snap.activeAimeCode != lastSyncedReaderCode) {
+            lastSyncedReaderCode = snap.activeAimeCode
+            if (editAimeCode.text.toString().trim() != snap.activeAimeCode) {
+                editAimeCode.setText(snap.activeAimeCode)
+                savePrefs()
+            }
+        }
 
         val st = snap.lastState
         if (st != null) {
@@ -408,6 +465,7 @@ class MainActivity : AppCompatActivity() {
         switchLed.isChecked = prefs.getBoolean("led", true)
         switchInvertLever.isChecked = prefs.getBoolean("invert_lever", false)
         switchCardButton.isChecked = prefs.getBoolean("card_button", true)
+        switchCardReader.isChecked = prefs.getBoolean("card_reader", true)
         val keepScreen = prefs.getBoolean("keep_screen_on", false)
         switchKeepScreenOn.isChecked = keepScreen
         applyKeepScreenOn(keepScreen)
@@ -423,6 +481,7 @@ class MainActivity : AppCompatActivity() {
             .putBoolean("led", switchLed.isChecked)
             .putBoolean("invert_lever", switchInvertLever.isChecked)
             .putBoolean("card_button", switchCardButton.isChecked)
+            .putBoolean("card_reader", switchCardReader.isChecked)
             .putBoolean("keep_screen_on", switchKeepScreenOn.isChecked)
             .putString("aime_code", editAimeCode.text.toString().trim())
             .apply()

@@ -13,7 +13,10 @@ data class BridgeSnapshot(
     val running: Boolean = false,
     val usbConnected: Boolean = false,
     val magekiConnected: Boolean = false,
+    val cardReaderConnected: Boolean = false,
     val deviceName: String = "",
+    val cardReaderStatus: String = "",
+    val activeAimeCode: String = "",
     val lastState: RainbowIo4State? = null,
     val lastLedChannels: ByteArray = ByteArray(RainbowIo4Protocol.LED_CHANNEL_COUNT),
     val inputPackets: Long = 0L,
@@ -26,7 +29,10 @@ data class BridgeSnapshot(
         return running == other.running &&
             usbConnected == other.usbConnected &&
             magekiConnected == other.magekiConnected &&
+            cardReaderConnected == other.cardReaderConnected &&
             deviceName == other.deviceName &&
+            cardReaderStatus == other.cardReaderStatus &&
+            activeAimeCode == other.activeAimeCode &&
             lastState == other.lastState &&
             lastLedChannels.contentEquals(other.lastLedChannels) &&
             inputPackets == other.inputPackets &&
@@ -38,7 +44,10 @@ data class BridgeSnapshot(
         var result = running.hashCode()
         result = 31 * result + usbConnected.hashCode()
         result = 31 * result + magekiConnected.hashCode()
+        result = 31 * result + cardReaderConnected.hashCode()
         result = 31 * result + deviceName.hashCode()
+        result = 31 * result + cardReaderStatus.hashCode()
+        result = 31 * result + activeAimeCode.hashCode()
         result = 31 * result + (lastState?.hashCode() ?: 0)
         result = 31 * result + lastLedChannels.contentHashCode()
         result = 31 * result + inputPackets.hashCode()
@@ -63,6 +72,7 @@ data class BridgeOptions(
     val leverDeadband: Int = MagekiProtocol.DEFAULT_LEVER_DEADBAND,
     val aimeAccessCode: String = "",
     val cardButtonMode: CardButtonMode = CardButtonMode.COIN_OR_SERVICE,
+    val cardReaderEnabled: Boolean = true,
     val onCardButtonFallback: ((Boolean) -> Unit)? = null,
 )
 
@@ -81,10 +91,17 @@ class RainbowBridgeEngine(
     private val stateLock = Any()
 
     private val scanLock = Any()
-    private val aimeBcd: ByteArray? = MagekiProtocol.parseAimeAccessCode(options.aimeAccessCode)
-    private val scanByButtonEnabled: Boolean =
-        aimeBcd != null && options.cardButtonMode != CardButtonMode.OFF
-    private val coinController = CoinButtonController(longPressScanEnabled = scanByButtonEnabled)
+    private val cardReaderLock = Any()
+
+    @Volatile
+    private var aimeBcd: ByteArray? = MagekiProtocol.parseAimeAccessCode(options.aimeAccessCode)
+
+    @Volatile
+    private var activeScanFrameOverride: ByteArray? = null
+
+    private val coinController = CoinButtonController(
+        longPressScanEnabled = aimeBcd != null && options.cardButtonMode != CardButtonMode.OFF,
+    )
 
     @Volatile
     private var lastFallbackPressed = false
@@ -94,6 +111,9 @@ class RainbowBridgeEngine(
 
     @Volatile
     private var usbTransport: ControllerTransport? = null
+
+    @Volatile
+    private var cardReaderSession: UsbAimeReaderSession? = null
 
     @Volatile
     private var magekiTransport: MagekiTransport? = null
@@ -134,6 +154,7 @@ class RainbowBridgeEngine(
                         lastSentLever = null
                         synchronized(scanLock) {
                             coinController.reset()
+                            activeScanFrameOverride = null
                             lastFallbackPressed = false
                             pendingWakeupDeadlineMs = 0L
                         }
@@ -169,6 +190,12 @@ class RainbowBridgeEngine(
                 if (usbTransport == null) {
                     tryOpenUsb()
                 }
+                if (options.controllerType == ControllerType.RAINBOW &&
+                    options.cardReaderEnabled &&
+                    cardReaderSession == null
+                ) {
+                    tryOpenCardReader()
+                }
                 try {
                     Thread.sleep(1000L)
                 } catch (_: InterruptedException) {
@@ -184,23 +211,26 @@ class RainbowBridgeEngine(
 
     fun onDeviceAttachedOrPermitted(device: UsbDevice? = null) {
         if (!running.get()) return
-        if (device != null) {
-            val expectedMatches = when (options.controllerType) {
-                ControllerType.RAINBOW ->
-                    device.vendorId == RainbowIo4Protocol.VID && device.productId == RainbowIo4Protocol.PID
+        val tryController = device == null || when (options.controllerType) {
+            ControllerType.RAINBOW ->
+                device.vendorId == RainbowIo4Protocol.VID && device.productId == RainbowIo4Protocol.PID
 
-                ControllerType.ONTROLLER ->
-                    device.vendorId == OntrollerProtocol.VID && device.productId == OntrollerProtocol.PID_WINUSB
-            }
-            if (!expectedMatches) return
+            ControllerType.ONTROLLER ->
+                device.vendorId == OntrollerProtocol.VID && device.productId == OntrollerProtocol.PID_WINUSB
         }
-        tryOpenUsb()
+        val tryReader = options.controllerType == ControllerType.RAINBOW &&
+            options.cardReaderEnabled &&
+            (device == null || UsbSerialTransport.isCandidateSerialDevice(device))
+        if (tryController) tryOpenUsb()
+        if (tryReader) tryOpenCardReader()
     }
 
     fun onDeviceDetached(device: UsbDevice) {
-        val active = usbTransport ?: return
-        if (active.device.deviceName == device.deviceName) {
+        if (usbTransport?.device?.deviceName == device.deviceName) {
             closeUsb("USB device detached")
+        }
+        if (cardReaderSession?.device?.deviceName == device.deviceName) {
+            closeCardReader("讀卡機已拔除")
         }
     }
 
@@ -308,13 +338,145 @@ class RainbowBridgeEngine(
         return transport.withOptionsClient(block)
     }
 
-    fun triggerManualAimeScan(durationMs: Long = 1000L): Boolean {
-        if (!running.get() || aimeBcd == null) return false
+    fun triggerManualAimeScan(durationMs: Long = 1000L, overrideCode: String? = null): Boolean {
+        if (!running.get()) return false
+        val parsed = overrideCode?.let { MagekiProtocol.parseAimeAccessCode(it) }
+        val bcd = if (parsed != null) {
+            val normalized = overrideCode.filter { ch -> ch in '0'..'9' }
+            synchronized(scanLock) {
+                aimeBcd = parsed
+                coinController.longPressScanEnabled = options.cardButtonMode != CardButtonMode.OFF
+            }
+            updateSnapshot { it.copy(activeAimeCode = normalized) }
+            parsed
+        } else {
+            synchronized(scanLock) { aimeBcd }
+        } ?: return false
+        triggerExternalScanFrame(MagekiProtocol.encodeScanAimeBcd(bcd), durationMs)
+        return true
+    }
+
+    private fun triggerExternalScanFrame(frame: ByteArray, durationMs: Long) {
+        var sendResetFirst = false
+        var frameToResend: ByteArray? = null
         val out = synchronized(scanLock) {
-            coinController.triggerManualScan(System.currentTimeMillis(), durationMs)
+            val wasActive = coinController.isScanActive()
+            activeScanFrameOverride = frame
+            val result = coinController.triggerManualScan(System.currentTimeMillis(), durationMs)
+            if (wasActive && !result.scanChanged && result.scanActive) {
+                sendResetFirst = true
+                frameToResend = frame
+            }
+            result
+        }
+        if (sendResetFirst) {
+            magekiTransport?.sendFrame(MagekiProtocol.encodeScanIdle())
         }
         applyCoinOutput(out)
-        return true
+        frameToResend?.let { magekiTransport?.sendFrame(it) }
+    }
+
+    private fun tryOpenCardReader() {
+        synchronized(cardReaderLock) {
+            if (!running.get() ||
+                cardReaderSession != null ||
+                options.controllerType != ControllerType.RAINBOW ||
+                !options.cardReaderEnabled
+            ) {
+                return
+            }
+            val candidates = UsbSerialTransport.findCandidateSerialDevices(usbManager)
+            if (candidates.isEmpty()) {
+                updateSnapshot { it.copy(cardReaderConnected = false, cardReaderStatus = "未偵測到讀卡機序列埠") }
+                return
+            }
+            val dev = candidates.firstOrNull { usbManager.hasPermission(it) }
+            if (dev == null) {
+                updateSnapshot { it.copy(cardReaderConnected = false, cardReaderStatus = "等待讀卡機 USB 權限") }
+                return
+            }
+            try {
+                val serial = UsbSerialTransport.open(usbManager, dev, initialBaudRate = 115200)
+                lateinit var session: UsbAimeReaderSession
+                session = UsbAimeReaderSession(
+                    serial,
+                    object : UsbAimeReaderSession.Listener {
+                        override fun onConnected(info: String) {
+                            updateSnapshot {
+                                it.copy(cardReaderConnected = true, cardReaderStatus = info)
+                            }
+                        }
+
+                        override fun onAimeCardScanned(accessCode20: String, bcd10: ByteArray) {
+                            synchronized(scanLock) {
+                                aimeBcd = bcd10
+                                coinController.longPressScanEnabled = options.cardButtonMode != CardButtonMode.OFF
+                            }
+                            updateSnapshot {
+                                it.copy(
+                                    activeAimeCode = accessCode20,
+                                    cardReaderStatus = "已讀取 Aime 卡並刷卡: $accessCode20",
+                                )
+                            }
+                            triggerExternalScanFrame(MagekiProtocol.encodeScanAimeBcd(bcd10), 1200L)
+                        }
+
+                        override fun onFeliCaCardScanned(idm: ByteArray, pmm: ByteArray, systemCode: ByteArray) {
+                            updateSnapshot {
+                                it.copy(
+                                    cardReaderStatus = "已讀取 FeliCa 並刷卡: ${AimeReaderProtocol.formatHex(idm)}",
+                                )
+                            }
+                            triggerExternalScanFrame(MagekiProtocol.encodeScanFeliCa(idm, pmm, systemCode), 1200L)
+                        }
+
+                        override fun onStatusMessage(message: String) {
+                            updateSnapshot { it.copy(cardReaderStatus = message) }
+                        }
+
+                        override fun onDisconnected(reason: String) {
+                            synchronized(cardReaderLock) {
+                                if (cardReaderSession === session) {
+                                    cardReaderSession = null
+                                    try {
+                                        session.close()
+                                    } catch (_: Throwable) {
+                                    }
+                                    updateSnapshot {
+                                        it.copy(cardReaderConnected = false, cardReaderStatus = reason)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                )
+                cardReaderSession = session
+                updateSnapshot { it.copy(cardReaderStatus = "讀卡機交握中...") }
+                session.start()
+            } catch (t: Throwable) {
+                updateSnapshot {
+                    it.copy(cardReaderConnected = false, cardReaderStatus = t.message ?: t.javaClass.simpleName)
+                }
+            }
+        }
+    }
+
+    private fun closeCardReader(reason: String) {
+        val active = synchronized(cardReaderLock) {
+            cardReaderSession.also { cardReaderSession = null }
+        }
+        active?.let {
+            try {
+                it.close()
+            } catch (_: Throwable) {
+            }
+        }
+        updateSnapshot {
+            it.copy(
+                cardReaderConnected = false,
+                cardReaderStatus = if (reason.isNotEmpty()) reason else it.cardReaderStatus,
+            )
+        }
     }
 
     private fun handleCardButtonState(opButtons: Int) {
@@ -332,7 +494,7 @@ class RainbowBridgeEngine(
         }
         applyCoinOutput(out)
 
-        if (!scanByButtonEnabled && options.cardButtonMode != CardButtonMode.OFF) {
+        if (!coinController.longPressScanEnabled && options.cardButtonMode != CardButtonMode.OFF) {
             val fallbackDown = resolved.scanButtonDown
             if (fallbackDown != lastFallbackPressed) {
                 lastFallbackPressed = fallbackDown
@@ -346,9 +508,15 @@ class RainbowBridgeEngine(
             magekiTransport?.sendFrame(MagekiProtocol.encodeService(out.serviceActive))
         }
         if (out.scanChanged) {
-            val bcd = aimeBcd
-            if (bcd != null) {
-                val frame = if (out.scanActive) MagekiProtocol.encodeScanAimeBcd(bcd) else MagekiProtocol.encodeScanIdle()
+            val frame = if (out.scanActive) {
+                synchronized(scanLock) {
+                    activeScanFrameOverride ?: aimeBcd?.let { MagekiProtocol.encodeScanAimeBcd(it) }
+                }
+            } else {
+                synchronized(scanLock) { activeScanFrameOverride = null }
+                MagekiProtocol.encodeScanIdle()
+            }
+            if (frame != null) {
                 magekiTransport?.sendFrame(frame)
             }
         }
@@ -422,6 +590,7 @@ class RainbowBridgeEngine(
         reconnectThread?.interrupt()
         ledThread?.interrupt()
         closeUsb("Stopped")
+        closeCardReader("")
         magekiTransport?.close()
         magekiTransport = null
         updateSnapshot { it.copy(running = false, magekiConnected = false) }

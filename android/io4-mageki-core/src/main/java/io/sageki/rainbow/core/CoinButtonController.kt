@@ -10,7 +10,7 @@ package io.sageki.rainbow.core
  *     - COIN acts directly as a Mageki Service/credit button.
  */
 class CoinButtonController(
-    val longPressScanEnabled: Boolean,
+    @Volatile var longPressScanEnabled: Boolean,
     val longPressMs: Long = DEFAULT_LONG_PRESS_MS,
     val shortPulseMs: Long = DEFAULT_SHORT_PULSE_MS,
     val minScanMs: Long = DEFAULT_MIN_SCAN_MS,
@@ -90,6 +90,8 @@ class CoinButtonController(
     }
 
     fun tick(nowMs: Long): Output = update(nowMs, physicalServiceDown, coinDown)
+
+    fun isScanActive(): Boolean = lastScanActive
 
     private fun computeOutput(nowMs: Long): Output {
         val serviceActive = if (longPressScanEnabled) {

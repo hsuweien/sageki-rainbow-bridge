@@ -11,8 +11,8 @@ android {
         applicationId = "app.SaGEKI.RainbowBridge"
         minSdk = 28
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.6.3"
+        versionCode = 10
+        versionName = "0.7.0"
     }
 
     val ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
