@@ -11,11 +11,32 @@ android {
         applicationId = "io.sageki.rainbow.xposed"
         minSdk = 28
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 15
+        versionName = "0.7.5"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    val ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
+    val ksPass = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+    val ksAlias = System.getenv("ANDROID_KEY_ALIAS")
+    val keyPass = System.getenv("ANDROID_KEY_PASSWORD")
+    val hasReleaseSigning = !ksPath.isNullOrBlank() &&
+        !ksPass.isNullOrBlank() &&
+        !ksAlias.isNullOrBlank() &&
+        !keyPass.isNullOrBlank() &&
+        file(ksPath).exists()
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(ksPath!!)
+                storePassword = ksPass
+                keyAlias = ksAlias
+                keyPassword = keyPass
+            }
         }
     }
 
@@ -47,6 +68,9 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
@@ -64,6 +88,8 @@ dependencies {
     compileOnly("io.github.libxposed:api:102.0.0")
     compileOnly("androidx.annotation:annotation:1.9.1")
     implementation(project(":io4-mageki-core"))
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.core:core-ktx:1.15.0")
     implementation("com.bytedance.android:shadowhook:2.0.0")
 }
 

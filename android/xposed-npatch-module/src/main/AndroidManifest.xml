@@ -1,17 +1,69 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <uses-feature
+        android:name="android.hardware.usb.host"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.nfc"
+        android:required="false" />
+
+    <uses-permission android:name="android.permission.NFC" />
+
+    <queries>
+        <package android:name="jp.anontokyo.SaGEKI" />
+    </queries>
+
     <application
         android:allowBackup="false"
-        android:label="SaGEKI Rainbow IO4 Module">
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
+
         <meta-data
             android:name="xposedmodule"
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="Bridges Rainbow-ONGEKI-2 IO4 USB HID to SaGEKI built-in Mageki protocol (127.0.0.1) and fixes Lunatic/Re:Master Collab Relay joining" />
+            android:value="Bridges Rainbow &amp; ONTROLLER USB controllers + Phone NFC card scan to SaGEKI Mageki (127.0.0.1) and fixes Lunatic/Re:Master Collab Relay joining" />
         <meta-data
             android:name="xposedminversion"
             android:value="93" />
+
+        <activity
+            android:name=".ModuleSettingsActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="de.robv.android.xposed.category.MODULE_SETTINGS" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/usb_device_filter" />
+        </activity>
+
+        <activity
+            android:name=".RainbowManagerActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".OntrollerOptionsActivity"
+            android:exported="false" />
+
+        <provider
+            android:name=".ConfigProvider"
+            android:authorities="io.sageki.rainbow.xposed.config"
+            android:exported="true"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

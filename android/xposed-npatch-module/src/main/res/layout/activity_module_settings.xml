@@ -1,0 +1,249 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/moduleRootScroll"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:clipToPadding="false"
+    android:fillViewport="true"
+    android:padding="16dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="SaGEKI Rainbow NPatch"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:alpha="0.78"
+            android:text="Rainbow / ONTROLLER → SaGEKI Mageki (NPatch / LSPosed)  ·  v0.7.5"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="12dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="手台與連線設定"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="手台類型 (IO)"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <Spinner
+                    android:id="@+id/spinnerController"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:layout_weight="1" />
+            </LinearLayout>
+
+            <RadioGroup
+                android:id="@+id/radioMode"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <RadioButton
+                    android:id="@+id/radioTcp"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
+                    android:text="TCP (推薦)" />
+
+                <RadioButton
+                    android:id="@+id/radioUdp"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:text="UDP (部分版本不相容)" />
+            </RadioGroup>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/editHost"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="2"
+                    android:hint="目標 IP（本機 127.0.0.1）"
+                    android:inputType="text"
+                    android:text="127.0.0.1" />
+
+                <EditText
+                    android:id="@+id/editPort"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:hint="Port"
+                    android:inputType="number"
+                    android:text="4354" />
+            </LinearLayout>
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switchLed"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:checked="true"
+                android:text="啟用 18 通道按鍵燈效回傳" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switchInvertLever"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:checked="false"
+                android:text="反轉搖桿方向 (Invert Lever)" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switchCardButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="長按手台 COIN 鍵模擬刷卡（短按投幣）" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switchPhoneNfc"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="啟用手機／平板 NFC 讀卡（遊戲內直接感應刷卡）" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switchLunaticFix"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="啟用 Lunatic / Re:Master 協作接力修復" />
+
+            <EditText
+                android:id="@+id/editAimeCode"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:hint="20位 Aime 卡號 (供長按 COIN / FN2 鍵刷卡，或直接貼卡讀取)"
+                android:inputType="number"
+                android:maxLength="24" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btnSaveSync"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="儲存設定（即時同步至 SaGEKI）" />
+
+        <Button
+            android:id="@+id/btnLaunchSageki"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="儲存並啟動 SaGEKI" />
+
+        <Button
+            android:id="@+id/btnRequestUsb"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="請求 USB 權限 / 檢查手台連線" />
+
+        <Button
+            android:id="@+id/btnOpenManager"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Rainbow Manager 手台配置中心（模式／校準／燈效）" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="12dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="即時狀態"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/txtStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:fontFamily="monospace"
+                android:lineSpacingExtra="2dp"
+                android:text="狀態：待機中"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="12dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="使用教學與說明"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:lineSpacingExtra="3dp"
+                android:text="1. NPatch / LSPosed 模組免開獨立背景橋接 App，會直接注入 SaGEKI (jp.anontokyo.SaGEKI) 執行手台橋接與 Lunatic 協作修復。\n2. 支援手台（可在上方「手台類型」下拉切換）：\n   • Rainbow（0CA3:0021）：透過「Rainbow Manager」切換 IO4 模式與調整設定。\n   • ONTROLLER（0E8F:1216）：透過「ONTROLLER 設定中心」切換 WINUSB 模式與調整設定；預設 FN1 = TEST、FN2 = COIN/SERVICE。\n3. 設定步驟：選擇手台並設定目標（預設 TCP、127.0.0.1、Port 4354，需與 SaGEKI 遊戲內 Mageki 設定一致）→ 點「儲存並啟動 SaGEKI」確保設定帶入（免 Root NPatch 建議由此啟動或按「儲存設定」即時同步）→ 進遊戲後允許 USB 權限即可。\n4. 刷卡與投幣：在此畫面直接將 Aime / Banapassport 實體卡貼近機背即可自動填入 20 位卡號；遊戲內短按 COIN / FN2 為投幣/Service，長按 0.5 秒模擬刷卡。\n5. 遊戲內手機 NFC 讀卡：開啟 NFC 讀卡開關後，在遊戲執行期間直接靠卡即可感應刷卡（支援 Aime / FeliCa），不需切換視窗也不會跳出其他讀卡 App 選擇窗。"
+                android:textSize="12sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:alpha="0.85"
+                android:autoLink="web"
+                android:text="GitHub：https://github.com/hsuweien/sageki-rainbow-bridge"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+    </LinearLayout>
+</ScrollView>

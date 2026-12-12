@@ -48,9 +48,9 @@ jobs:
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/release-keystore.jks
             export ANDROID_KEYSTORE_PATH=/tmp/release-keystore.jks
-            TASKS="$TASKS :app-bridge:assembleRelease"
+            TASKS="$TASKS :app-bridge:assembleRelease :xposed-npatch-module:assembleRelease"
             SIGNED_RELEASE=1
-            echo "Release signing configured; building signed release APK."
+            echo "Release signing configured; building signed release APKs."
           else
             S1=$([ -n "$ANDROID_KEYSTORE_BASE64" ] && echo SET || echo MISSING)
             S2=$([ -n "$ANDROID_KEYSTORE_PASSWORD" ] && echo SET || echo MISSING)
@@ -83,8 +83,8 @@ jobs:
           PY
             exit 1
           fi
-          if [ "$SIGNED_RELEASE" = "1" ] && [ ! -f android/app-bridge/build/outputs/apk/release/app-bridge-release.apk ]; then
-            echo "::error title=Release Signing Check::Expected signed app-bridge-release.apk was not produced"
+          if [ "$SIGNED_RELEASE" = "1" ] && { [ ! -f android/app-bridge/build/outputs/apk/release/app-bridge-release.apk ] || [ ! -f android/xposed-npatch-module/build/outputs/apk/release/xposed-npatch-module-release.apk ]; }; then
+            echo "::error title=Release Signing Check::Expected signed release APKs were not produced"
             exit 1
           fi
 
@@ -95,6 +95,7 @@ jobs:
           path: |
             android/app-bridge/build/outputs/apk/release/*.apk
             android/app-bridge/build/outputs/apk/debug/*.apk
+            android/xposed-npatch-module/build/outputs/apk/release/*.apk
             android/xposed-npatch-module/build/outputs/apk/debug/*.apk
 
       - name: Upload Signed Release APK
@@ -103,3 +104,10 @@ jobs:
           name: sageki-rainbow-release-apk
           if-no-files-found: ignore
           path: android/app-bridge/build/outputs/apk/release/app-bridge-release.apk
+
+      - name: Upload Signed NPatch Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: sageki-rainbow-npatch-release-apk
+          if-no-files-found: ignore
+          path: android/xposed-npatch-module/build/outputs/apk/release/xposed-npatch-module-release.apk

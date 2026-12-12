@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Top Bridge Signal Arcs -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M40,32 Q54,22 68,32"
+        android:strokeColor="#38BDF8"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.6" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M45,36 Q54,29 63,36"
+        android:strokeColor="#BAE6FD"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.2" />
+
+    <!-- Controller Main Deck -->
+    <path
+        android:fillColor="#1E293B"
+        android:pathData="M27,40 H81 Q86,40 86,45 V71 Q86,76 81,76 H27 Q22,76 22,71 V45 Q22,40 27,40 Z"
+        android:strokeColor="#64748B"
+        android:strokeWidth="1.6" />
+
+    <!-- Inner Panel Bevel -->
+    <path
+        android:fillColor="#111827"
+        android:pathData="M30,43 H78 V72 H30 Z" />
+
+    <!-- Left & Right Side Wall Buttons (Amber / Magenta) -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M24,45 H28 V59 H24 Z" />
+    <path
+        android:fillColor="#E879F9"
+        android:pathData="M80,45 H84 V59 H80 Z" />
+
+    <!-- Center Hall Lever Track + Glowing Handle -->
+    <path
+        android:fillColor="#334155"
+        android:pathData="M43,47 H65 V51 H43 Z" />
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M51,44 H57 V54 H51 Z" />
+    <path
+        android:fillColor="#E0F2FE"
+        android:pathData="M52.5,45.5 H55.5 V52.5 H52.5 Z" />
+
+    <!-- Left Button Cluster: Red, Green, Blue -->
+    <path
+        android:fillColor="#FF4D6D"
+        android:pathData="M32,57 H37.5 V67.5 H32 Z" />
+    <path
+        android:fillColor="#22C55E"
+        android:pathData="M39.5,57 H45 V67.5 H39.5 Z" />
+    <path
+        android:fillColor="#3B82F6"
+        android:pathData="M47,57 H52.5 V67.5 H47 Z" />
+
+    <!-- Right Button Cluster: Red, Green, Blue -->
+    <path
+        android:fillColor="#FF4D6D"
+        android:pathData="M55.5,57 H61 V67.5 H55.5 Z" />
+    <path
+        android:fillColor="#22C55E"
+        android:pathData="M63,57 H68.5 V67.5 H63 Z" />
+    <path
+        android:fillColor="#3B82F6"
+        android:pathData="M70.5,57 H76 V67.5 H70.5 Z" />
+
+    <!-- Crisp Top Highlights on Buttons -->
+    <path
+        android:fillColor="#CCFFFFFF"
+        android:pathData="M33,58 H36.5 V59.5 H33 Z M40.5,58 H44 V59.5 H40.5 Z M48,58 H51.5 V59.5 H48 Z M56.5,58 H60 V59.5 H56.5 Z M64,58 H67.5 V59.5 H64 Z M71.5,58 H75 V59.5 H71.5 Z" />
+
+</vector>

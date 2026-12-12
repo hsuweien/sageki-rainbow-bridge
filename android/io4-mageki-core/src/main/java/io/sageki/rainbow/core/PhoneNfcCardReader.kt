@@ -1,11 +1,10 @@
-package io.sageki.rainbow.bridge
+package io.sageki.rainbow.core
 
 import android.nfc.NfcAdapter
 import android.nfc.Tag
 import android.nfc.tech.MifareClassic
 import android.nfc.tech.NfcA
 import android.nfc.tech.NfcF
-import io.sageki.rainbow.core.AimeCardParser
 import java.io.IOException
 
 /**

@@ -46,6 +46,7 @@ import io.sageki.rainbow.core.CardButtonMode
 import io.sageki.rainbow.core.ControllerType
 import io.sageki.rainbow.core.MagekiMode
 import io.sageki.rainbow.core.MagekiProtocol
+import io.sageki.rainbow.core.PhoneNfcCardReader
 import io.sageki.rainbow.core.UsbIo4Transport
 import io.sageki.rainbow.core.UsbOntrollerTransport
 import java.net.Inet4Address

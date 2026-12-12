@@ -9,6 +9,7 @@ import android.nfc.NfcAdapter
 import android.nfc.Tag
 import android.os.Build
 import android.os.Bundle
+import io.sageki.rainbow.core.PhoneNfcCardReader
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
