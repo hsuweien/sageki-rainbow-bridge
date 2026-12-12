@@ -64,7 +64,7 @@ dependencies {
     compileOnly("io.github.libxposed:api:102.0.0")
     compileOnly("androidx.annotation:annotation:1.9.1")
     implementation(project(":io4-mageki-core"))
-    implementation("com.bytedance.android:shadowhook:2.0.1")
+    implementation("com.bytedance.android:shadowhook:2.0.0")
 }
 
 // libxposed api:102.0.0 declares minCompileSdk=37 in AAR metadata while only using compileOnly APIs.
