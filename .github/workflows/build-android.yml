@@ -49,7 +49,11 @@ jobs:
             SIGNED_RELEASE=1
             echo "Release signing configured; building signed release APK."
           else
-            echo "Release keystore secrets not configured; building debug APKs only."
+            S1=$([ -n "$ANDROID_KEYSTORE_BASE64" ] && echo SET || echo MISSING)
+            S2=$([ -n "$ANDROID_KEYSTORE_PASSWORD" ] && echo SET || echo MISSING)
+            S3=$([ -n "$ANDROID_KEY_ALIAS" ] && echo SET || echo MISSING)
+            S4=$([ -n "$ANDROID_KEY_PASSWORD" ] && echo SET || echo MISSING)
+            echo "::warning title=Signing Secrets Check::ANDROID_KEYSTORE_BASE64=$S1, ANDROID_KEYSTORE_PASSWORD=$S2, ANDROID_KEY_ALIAS=$S3, ANDROID_KEY_PASSWORD=$S4"
           fi
           if ! gradle -p android --no-daemon --stacktrace --console=plain $TASKS 2>&1 | tee /tmp/gradle-build.log; then
             python3 - <<'PY'
