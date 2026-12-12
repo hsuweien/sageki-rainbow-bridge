@@ -361,16 +361,6 @@ class MainActivity : AppCompatActivity() {
             return
         }
         grantOrRequestUsbPermission(usbManager, devices.first())
-        if (usbManager.hasPermission(devices.first()) && switchCardReader.isChecked) {
-            requestCardReaderUsbPermissionIfNeeded(usbManager)
-        }
-    }
-
-    private fun requestCardReaderUsbPermissionIfNeeded(usbManager: UsbManager): Boolean {
-        val serialDev = UsbSerialTransport.findCandidateSerialDevices(usbManager)
-            .firstOrNull { !usbManager.hasPermission(it) } ?: return false
-        requestUsbPermissionPrompt(usbManager, serialDev)
-        return true
     }
 
     private fun grantOrRequestUsbPermission(usbManager: UsbManager, dev: UsbDevice) {
