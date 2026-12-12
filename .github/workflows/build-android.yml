@@ -40,11 +40,13 @@ jobs:
         run: |
           set -o pipefail
           TASKS=":io4-mageki-core:testDebugUnitTest :app-bridge:assembleDebug :xposed-npatch-module:assembleDebug"
+          SIGNED_RELEASE=0
           trap 'rm -f /tmp/release-keystore.jks' EXIT
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEYSTORE_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/release-keystore.jks
             export ANDROID_KEYSTORE_PATH=/tmp/release-keystore.jks
             TASKS="$TASKS :app-bridge:assembleRelease"
+            SIGNED_RELEASE=1
             echo "Release signing configured; building signed release APK."
           else
             echo "Release keystore secrets not configured; building debug APKs only."
@@ -74,6 +76,10 @@ jobs:
           PY
             exit 1
           fi
+          if [ "$SIGNED_RELEASE" = "1" ] && [ ! -f android/app-bridge/build/outputs/apk/release/app-bridge-release.apk ]; then
+            echo "::error title=Release Signing Check::Expected signed app-bridge-release.apk was not produced"
+            exit 1
+          fi
 
       - name: Upload APKs
         uses: actions/upload-artifact@v4
@@ -83,3 +89,10 @@ jobs:
             android/app-bridge/build/outputs/apk/release/*.apk
             android/app-bridge/build/outputs/apk/debug/*.apk
             android/xposed-npatch-module/build/outputs/apk/debug/*.apk
+
+      - name: Upload Signed Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: sageki-rainbow-release-apk
+          if-no-files-found: ignore
+          path: android/app-bridge/build/outputs/apk/release/app-bridge-release.apk
