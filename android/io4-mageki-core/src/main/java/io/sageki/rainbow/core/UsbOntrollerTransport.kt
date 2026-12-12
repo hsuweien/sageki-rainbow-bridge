@@ -38,6 +38,9 @@ class UsbOntrollerTransport(
 
     @Volatile
     private var latestLedPacket: ByteArray? = null
+    private var lastChannels18: ByteArray? = null
+    private var leftSidePressed = false
+    private var rightSidePressed = false
     private var ledDirty = false
 
     private val inRequest = UsbRequest()
@@ -99,6 +102,10 @@ class UsbOntrollerTransport(
                     buffer.get(copy)
                     val state = OntrollerProtocol.parseInputReport(copy, n)
                     if (state != null) {
+                        updateSidePressed(
+                            leftSide = (state.leftButtons and RainbowIo4Protocol.BTN_SIDE) != 0,
+                            rightSide = (state.rightButtons and RainbowIo4Protocol.BTN_SIDE) != 0,
+                        )
                         listener.onInputState(state)
                     }
                 }
@@ -112,9 +119,31 @@ class UsbOntrollerTransport(
 
     override fun writeLedChannels(channels18: ByteArray) {
         if (!open.get() || outEndpoint == null) return
-        val report = OntrollerProtocol.encodeLedReport(channels18)
+        val snapshot = channels18.copyOf()
         ledLock.withLock {
-            latestLedPacket = report
+            lastChannels18 = snapshot
+            latestLedPacket = OntrollerProtocol.encodeLedReport(
+                channels18 = snapshot,
+                leftSidePressed = leftSidePressed,
+                rightSidePressed = rightSidePressed,
+            )
+            ledDirty = true
+            ledCondition.signalAll()
+        }
+    }
+
+    private fun updateSidePressed(leftSide: Boolean, rightSide: Boolean) {
+        if (!open.get() || outEndpoint == null) return
+        ledLock.withLock {
+            if (leftSide == leftSidePressed && rightSide == rightSidePressed) return
+            leftSidePressed = leftSide
+            rightSidePressed = rightSide
+            val channels = lastChannels18 ?: return
+            latestLedPacket = OntrollerProtocol.encodeLedReport(
+                channels18 = channels,
+                leftSidePressed = leftSide,
+                rightSidePressed = rightSide,
+            )
             ledDirty = true
             ledCondition.signalAll()
         }
@@ -171,6 +200,9 @@ class UsbOntrollerTransport(
         if (!open.compareAndSet(true, false)) return
         ledLock.withLock {
             latestLedPacket = null
+            lastChannels18 = null
+            leftSidePressed = false
+            rightSidePressed = false
             ledDirty = false
             ledCondition.signalAll()
         }

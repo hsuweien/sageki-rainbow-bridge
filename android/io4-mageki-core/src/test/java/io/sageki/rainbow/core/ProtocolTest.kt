@@ -267,6 +267,12 @@ class ProtocolTest {
         )
         assertEquals(RainbowIo4Protocol.OP_TEST or RainbowIo4Protocol.OP_COIN, parsedAll.opButtons)
 
+        val expectedIdleSide = byteArrayOf(
+            0xFF.toByte(), 0x00, 145.toByte(),
+            0xFF.toByte(), 0x00, 145.toByte(),
+            0xFF.toByte(), 0x00, 145.toByte(),
+            0xFF.toByte(), 0x00, 145.toByte(),
+        )
         val digitalChannels = ByteArray(18) { i -> if (i % 2 == 0) 1 else 0 }
         val digitalLedPkt = OntrollerProtocol.encodeLedReport(digitalChannels)
         assertEquals(33, digitalLedPkt.size)
@@ -277,13 +283,35 @@ class ProtocolTest {
             val want = if (i % 2 == 0) 0xFF.toByte() else 0.toByte()
             assertEquals(want, digitalLedPkt[3 + i])
         }
-        assertArrayEquals(ByteArray(12), digitalLedPkt.copyOfRange(21, 33))
+        assertArrayEquals(expectedIdleSide, digitalLedPkt.copyOfRange(21, 33))
 
         val channels = ByteArray(18) { (it + 10).toByte() }
         val ledPkt = OntrollerProtocol.encodeLedReport(channels)
         assertEquals(33, ledPkt.size)
         assertArrayEquals(channels, ledPkt.copyOfRange(3, 21))
-        assertArrayEquals(ByteArray(12), ledPkt.copyOfRange(21, 33))
+        assertArrayEquals(expectedIdleSide, ledPkt.copyOfRange(21, 33))
+
+        val leftFlashPkt = OntrollerProtocol.encodeLedReport(channels, leftSidePressed = true, rightSidePressed = false)
+        assertArrayEquals(
+            byteArrayOf(
+                0xFF.toByte(), 160.toByte(), 0xFF.toByte(),
+                0xFF.toByte(), 160.toByte(), 0xFF.toByte(),
+                0xFF.toByte(), 0x00, 145.toByte(),
+                0xFF.toByte(), 0x00, 145.toByte(),
+            ),
+            leftFlashPkt.copyOfRange(21, 33),
+        )
+
+        val rightFlashPkt = OntrollerProtocol.encodeLedReport(channels, leftSidePressed = false, rightSidePressed = true)
+        assertArrayEquals(
+            byteArrayOf(
+                0xFF.toByte(), 0x00, 145.toByte(),
+                0xFF.toByte(), 0x00, 145.toByte(),
+                0xFF.toByte(), 160.toByte(), 0xFF.toByte(),
+                0xFF.toByte(), 160.toByte(), 0xFF.toByte(),
+            ),
+            rightFlashPkt.copyOfRange(21, 33),
+        )
     }
 
     @Test

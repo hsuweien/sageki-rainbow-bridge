@@ -18,6 +18,14 @@ object OntrollerProtocol {
     const val INPUT_PACKET_SIZE = 7
     const val OUTPUT_PACKET_SIZE = 33
 
+    // Factory Side LED magenta preset (H=326°, S=1, V=1) and active press highlight
+    const val SIDE_IDLE_R = 255
+    const val SIDE_IDLE_G = 0
+    const val SIDE_IDLE_B = 145
+    const val SIDE_PRESS_R = 255
+    const val SIDE_PRESS_G = 160
+    const val SIDE_PRESS_B = 255
+
     fun convertRawLever(rawLever: Int): Short =
         ((0x7FFF - (rawLever and 0xFFFF)) and 0xFFFF).toShort()
 
@@ -61,7 +69,11 @@ object OntrollerProtocol {
         )
     }
 
-    fun encodeLedReport(channels18: ByteArray): ByteArray {
+    fun encodeLedReport(
+        channels18: ByteArray,
+        leftSidePressed: Boolean = false,
+        rightSidePressed: Boolean = false,
+    ): ByteArray {
         val out = ByteArray(OUTPUT_PACKET_SIZE)
         out[0] = 0x44.toByte() // 'D'
         out[1] = 0x4C.toByte() // 'L'
@@ -76,6 +88,16 @@ object OntrollerProtocol {
                 else -> v.toByte()
             }
         }
+        writeSideColor(out, 21, leftSidePressed)
+        writeSideColor(out, 24, leftSidePressed)
+        writeSideColor(out, 27, rightSidePressed)
+        writeSideColor(out, 30, rightSidePressed)
         return out
+    }
+
+    private fun writeSideColor(out: ByteArray, offset: Int, pressed: Boolean) {
+        out[offset] = (if (pressed) SIDE_PRESS_R else SIDE_IDLE_R).toByte()
+        out[offset + 1] = (if (pressed) SIDE_PRESS_G else SIDE_IDLE_G).toByte()
+        out[offset + 2] = (if (pressed) SIDE_PRESS_B else SIDE_IDLE_B).toByte()
     }
 }
