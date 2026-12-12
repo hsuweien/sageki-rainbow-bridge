@@ -1,0 +1,276 @@
+package io.sageki.rainbow.core
+
+import android.hardware.usb.UsbConstants
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbDeviceConnection
+import android.hardware.usb.UsbEndpoint
+import android.hardware.usb.UsbInterface
+import android.hardware.usb.UsbManager
+import android.hardware.usb.UsbRequest
+import android.os.Process
+import java.io.Closeable
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Android UsbManager HID transport for Rainbow-ONGEKI-2 (VID 0x0CA3, PID 0x0021).
+ *
+ * Follows KanadeDX-Oniimai's single-reader-thread `requestWait()` ownership model so
+ * LED Interrupt OUT completions never steal button/lever Input Reports.
+ */
+class UsbIo4Transport(
+    val device: UsbDevice,
+    private val connection: UsbDeviceConnection,
+    private val hidInterface: UsbInterface,
+    private val inEndpoint: UsbEndpoint,
+    private val outEndpoint: UsbEndpoint?,
+) : Closeable {
+
+    interface Listener {
+        fun onInputReport(bytes: ByteArray, length: Int)
+        fun onDisconnected(reason: String)
+    }
+
+    private class PendingOutput(val buffer: ByteBuffer) {
+        val completion = CompletableFuture<Int>()
+    }
+
+    private val open = AtomicBoolean(true)
+    private val outputFailed = AtomicBoolean(false)
+    private val submissionLock = Any()
+
+    private val inRequest = UsbRequest()
+    private val outRequest = UsbRequest()
+    private val interruptOutReady: Boolean
+
+    @Volatile
+    private var pendingOutput: PendingOutput? = null
+
+    private var readerThread: Thread? = null
+
+    init {
+        if (!inRequest.initialize(connection, inEndpoint)) {
+            throw IOException("Failed to initialize HID Interrupt IN UsbRequest")
+        }
+        interruptOutReady = outEndpoint != null && outRequest.initialize(connection, outEndpoint)
+    }
+
+    fun start(listener: Listener) {
+        if (readerThread != null) return
+        val capacity = maxOf(64, inEndpoint.maxPacketSize)
+        val thread = Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+            val buffer = ByteBuffer.allocate(capacity)
+            var queued = false
+            try {
+                while (open.get()) {
+                    if (!queued) {
+                        synchronized(submissionLock) {
+                            if (!open.get()) return@Thread
+                            buffer.clear()
+                            if (!inRequest.queue(buffer)) {
+                                throw IOException("Failed to queue HID IN UsbRequest")
+                            }
+                            queued = true
+                        }
+                    }
+
+                    val done: UsbRequest? = try {
+                        connection.requestWait(1000)
+                    } catch (_: TimeoutException) {
+                        continue
+                    }
+                    if (!open.get()) break
+
+                    if (done === outRequest) {
+                        pendingOutput?.let { out ->
+                            out.completion.complete(out.buffer.position())
+                        }
+                        continue
+                    }
+
+                    if (done !== inRequest) {
+                        throw IOException("HID handle closed or unexpected UsbRequest completed")
+                    }
+
+                    queued = false
+                    buffer.flip()
+                    val n = buffer.remaining()
+                    if (n > 0) {
+                        val copy = ByteArray(n)
+                        buffer.get(copy)
+                        listener.onInputReport(copy, n)
+                    }
+                }
+            } catch (t: Throwable) {
+                outputFailed.set(true)
+                pendingOutput?.completion?.completeExceptionally(t)
+                if (open.get()) {
+                    listener.onDisconnected(t.message ?: t.javaClass.simpleName)
+                }
+            }
+        }, "Rainbow-IO4-HID")
+        readerThread = thread
+        thread.start()
+    }
+
+    /**
+     * Send a 63-byte HID LED report. Errors disable LED output on this handle without
+     * interrupting button/lever input polling.
+     */
+    @Synchronized
+    fun writeLedReport(report: ByteArray) {
+        if (!open.get() || outputFailed.get()) return
+        if (Thread.currentThread() === readerThread) return
+
+        if (!interruptOutReady) {
+            val sent = try {
+                synchronized(submissionLock) {
+                    if (!open.get()) return
+                    connection.controlTransfer(
+                        0x21,
+                        0x09,
+                        0x0200 or RainbowIo4Protocol.OUTPUT_REPORT_ID,
+                        hidInterface.id,
+                        report,
+                        report.size,
+                        300,
+                    )
+                }
+            } catch (_: RuntimeException) {
+                outputFailed.set(true)
+                return
+            }
+            if (sent != report.size) {
+                outputFailed.set(true)
+            }
+            return
+        }
+
+        val outBuf = ByteBuffer.allocateDirect(report.size).apply {
+            put(report)
+            flip()
+        }
+        val output = PendingOutput(outBuf)
+        try {
+            synchronized(submissionLock) {
+                if (!open.get()) return
+                pendingOutput = output
+                if (!outRequest.queue(output.buffer)) {
+                    throw IOException("Failed to queue HID OUT UsbRequest")
+                }
+            }
+            val written = output.completion.get(500, TimeUnit.MILLISECONDS)
+            if (written != report.size) {
+                outputFailed.set(true)
+            }
+        } catch (_: Throwable) {
+            outputFailed.set(true)
+            try {
+                outRequest.cancel()
+            } catch (_: Throwable) {
+            }
+        } finally {
+            if (pendingOutput === output) {
+                pendingOutput = null
+            }
+        }
+    }
+
+    override fun close() {
+        if (!open.compareAndSet(true, false)) return
+        pendingOutput?.completion?.cancel(true)
+        try {
+            inRequest.cancel()
+        } catch (_: Throwable) {
+        }
+        try {
+            outRequest.cancel()
+        } catch (_: Throwable) {
+        }
+        try {
+            connection.releaseInterface(hidInterface)
+        } catch (_: Throwable) {
+        }
+        try {
+            connection.close()
+        } catch (_: Throwable) {
+        }
+        try {
+            inRequest.close()
+        } catch (_: Throwable) {
+        }
+        try {
+            outRequest.close()
+        } catch (_: Throwable) {
+        }
+    }
+
+    companion object {
+        private const val HID_PROTOCOL_KEYBOARD = 1
+
+        fun findRainbowDevices(usbManager: UsbManager): List<UsbDevice> =
+            usbManager.deviceList.values.filter {
+                it.vendorId == RainbowIo4Protocol.VID && it.productId == RainbowIo4Protocol.PID
+            }
+
+        fun selectIo4Interface(device: UsbDevice): UsbInterface? {
+            var fallback: UsbInterface? = null
+            for (i in 0 until device.interfaceCount) {
+                val intf = device.getInterface(i)
+                if (intf.interfaceClass != UsbConstants.USB_CLASS_HID) continue
+                if (intf.interfaceProtocol == HID_PROTOCOL_KEYBOARD) continue
+
+                if (findIntEndpoint(intf, UsbConstants.USB_DIR_IN) != null) {
+                    return intf
+                }
+                if (fallback == null) {
+                    fallback = intf
+                }
+            }
+            return fallback
+        }
+
+        fun open(usbManager: UsbManager, device: UsbDevice): UsbIo4Transport {
+            if (!usbManager.hasPermission(device)) {
+                throw SecurityException("Missing USB permission for ${device.deviceName}")
+            }
+            val intf = selectIo4Interface(device)
+                ?: throw IOException("No non-keyboard HID interface found on ${device.deviceName}")
+            val inEp = findIntEndpoint(intf, UsbConstants.USB_DIR_IN)
+                ?: throw IOException("No Interrupt IN endpoint on interface ${intf.id}")
+            val outEp = findIntEndpoint(intf, UsbConstants.USB_DIR_OUT)
+
+            val conn = usbManager.openDevice(device)
+                ?: throw IOException("UsbManager.openDevice returned null")
+            if (!conn.claimInterface(intf, true)) {
+                conn.close()
+                throw IOException("Failed to claim USB interface ${intf.id}")
+            }
+            return try {
+                UsbIo4Transport(device, conn, intf, inEp, outEp)
+            } catch (t: Throwable) {
+                try {
+                    conn.releaseInterface(intf)
+                } catch (_: Throwable) {
+                }
+                conn.close()
+                throw t
+            }
+        }
+
+        private fun findIntEndpoint(intf: UsbInterface, direction: Int): UsbEndpoint? {
+            for (i in 0 until intf.endpointCount) {
+                val ep = intf.getEndpoint(i)
+                if (ep.type == UsbConstants.USB_ENDPOINT_XFER_INT && ep.direction == direction) {
+                    return ep
+                }
+            }
+            return null
+        }
+    }
+}

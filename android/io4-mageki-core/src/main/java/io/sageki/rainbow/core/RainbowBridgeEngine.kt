@@ -1,0 +1,378 @@
+package io.sageki.rainbow.core
+
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
+import java.io.Closeable
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+
+data class BridgeSnapshot(
+    val running: Boolean = false,
+    val usbConnected: Boolean = false,
+    val magekiConnected: Boolean = false,
+    val deviceName: String = "",
+    val lastState: RainbowIo4State? = null,
+    val lastLedChannels: ByteArray = ByteArray(RainbowIo4Protocol.LED_CHANNEL_COUNT),
+    val inputPackets: Long = 0L,
+    val ledPackets: Long = 0L,
+    val lastError: String? = null,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is BridgeSnapshot) return false
+        return running == other.running &&
+            usbConnected == other.usbConnected &&
+            magekiConnected == other.magekiConnected &&
+            deviceName == other.deviceName &&
+            lastState == other.lastState &&
+            lastLedChannels.contentEquals(other.lastLedChannels) &&
+            inputPackets == other.inputPackets &&
+            ledPackets == other.ledPackets &&
+            lastError == other.lastError
+    }
+
+    override fun hashCode(): Int {
+        var result = running.hashCode()
+        result = 31 * result + usbConnected.hashCode()
+        result = 31 * result + magekiConnected.hashCode()
+        result = 31 * result + deviceName.hashCode()
+        result = 31 * result + (lastState?.hashCode() ?: 0)
+        result = 31 * result + lastLedChannels.contentHashCode()
+        result = 31 * result + inputPackets.hashCode()
+        result = 31 * result + ledPackets.hashCode()
+        result = 31 * result + (lastError?.hashCode() ?: 0)
+        return result
+    }
+}
+
+enum class CardButtonMode {
+    OFF,
+    COIN,
+    SERVICE,
+    COIN_OR_SERVICE,
+}
+
+data class BridgeOptions(
+    val mageki: MagekiConfig = MagekiConfig(),
+    val ledEnabled: Boolean = true,
+    val invertLever: Boolean = false,
+    val leverDeadband: Int = MagekiProtocol.DEFAULT_LEVER_DEADBAND,
+    val aimeAccessCode: String = "",
+    val cardButtonMode: CardButtonMode = CardButtonMode.COIN_OR_SERVICE,
+    val onCardButtonFallback: ((Boolean) -> Unit)? = null,
+)
+
+/**
+ * Coordinates USB IO4 polling, Mageki socket transport, and automatic USB reconnection.
+ */
+class RainbowBridgeEngine(
+    private val usbManager: UsbManager,
+    private val options: BridgeOptions,
+    private val onSnapshot: (BridgeSnapshot) -> Unit = {},
+) : Closeable {
+
+    private val running = AtomicBoolean(false)
+    private val inputCount = AtomicLong(0L)
+    private val ledCount = AtomicLong(0L)
+    private val stateLock = Any()
+
+    private val scanLock = Any()
+    private val aimeBcd: ByteArray? = MagekiProtocol.parseAimeAccessCode(options.aimeAccessCode)
+    private val scanByButtonEnabled: Boolean =
+        aimeBcd != null && options.cardButtonMode != CardButtonMode.OFF
+    private val suppressService: Boolean = scanByButtonEnabled &&
+        (options.cardButtonMode == CardButtonMode.SERVICE || options.cardButtonMode == CardButtonMode.COIN_OR_SERVICE)
+
+    @Volatile
+    private var lastButtonCardPressed = false
+
+    @Volatile
+    private var lastScanActive = false
+
+    @Volatile
+    private var manualScanUntilMs = 0L
+
+    @Volatile
+    private var usbTransport: UsbIo4Transport? = null
+
+    @Volatile
+    private var magekiTransport: MagekiTransport? = null
+
+    @Volatile
+    private var prevIo4State: RainbowIo4State? = null
+
+    @Volatile
+    private var lastSentLever: Short? = null
+
+    @Volatile
+    private var snapshot = BridgeSnapshot()
+
+    private val ledLock = ReentrantLock()
+    private val ledCondition = ledLock.newCondition()
+
+    @Volatile
+    private var latestLedReport: ByteArray? = null
+
+    private var reconnectThread: Thread? = null
+    private var ledThread: Thread? = null
+
+    fun currentSnapshot(): BridgeSnapshot = snapshot
+
+    fun start() {
+        if (!running.compareAndSet(false, true)) return
+        updateSnapshot { it.copy(running = true, lastError = null) }
+
+        val mageki = MagekiTransport(
+            options.mageki,
+            object : MagekiTransport.Listener {
+                override fun onConnectedChanged(connected: Boolean) {
+                    if (connected) {
+                        prevIo4State = null
+                        lastSentLever = null
+                        synchronized(scanLock) {
+                            lastScanActive = false
+                            lastButtonCardPressed = false
+                        }
+                    }
+                    updateSnapshot { it.copy(magekiConnected = connected) }
+                }
+
+                override fun onGameFrame(frame: MagekiProtocol.GameFrame) {
+                    if (frame is MagekiProtocol.GameFrame.SetLed) {
+                        val total = ledCount.incrementAndGet()
+                        updateSnapshot {
+                            it.copy(
+                                lastLedChannels = frame.channels.copyOf(),
+                                ledPackets = total,
+                            )
+                        }
+                        if (options.ledEnabled) {
+                            enqueueLedReport(RainbowIo4Protocol.encodeLedReport(frame.channels))
+                        }
+                    }
+                }
+
+                override fun onError(message: String) {
+                    updateSnapshot { it.copy(lastError = message) }
+                }
+            },
+        )
+        magekiTransport = mageki
+        mageki.start()
+
+        reconnectThread = Thread({
+            while (running.get()) {
+                if (usbTransport == null) {
+                    tryOpenUsb()
+                }
+                try {
+                    Thread.sleep(1000L)
+                } catch (_: InterruptedException) {
+                    break
+                }
+            }
+        }, "Rainbow-UsbSupervisor").apply { start() }
+
+        ledThread = Thread({
+            runLedWriterLoop()
+        }, "Rainbow-LedWriter").apply { start() }
+    }
+
+    fun onDeviceAttachedOrPermitted(device: UsbDevice? = null) {
+        if (!running.get()) return
+        if (device != null &&
+            (device.vendorId != RainbowIo4Protocol.VID || device.productId != RainbowIo4Protocol.PID)
+        ) {
+            return
+        }
+        tryOpenUsb()
+    }
+
+    fun onDeviceDetached(device: UsbDevice) {
+        val active = usbTransport ?: return
+        if (active.device.deviceName == device.deviceName) {
+            closeUsb("USB device detached")
+        }
+    }
+
+    @Synchronized
+    private fun tryOpenUsb() {
+        if (!running.get() || usbTransport != null) return
+        val devices = UsbIo4Transport.findRainbowDevices(usbManager)
+        val dev = devices.firstOrNull { usbManager.hasPermission(it) }
+        if (dev == null) {
+            val msg = if (devices.isEmpty()) {
+                "Waiting for Rainbow IO4 (0CA3:0021)"
+            } else {
+                "Waiting for USB permission"
+            }
+            updateSnapshot { it.copy(usbConnected = false, deviceName = "", lastError = msg) }
+            return
+        }
+
+        try {
+            val transport = UsbIo4Transport.open(usbManager, dev)
+            usbTransport = transport
+            prevIo4State = null
+            lastSentLever = null
+            transport.start(object : UsbIo4Transport.Listener {
+                override fun onInputReport(bytes: ByteArray, length: Int) {
+                    val state = RainbowIo4Protocol.parseInputReport(bytes, length) ?: return
+                    val total = inputCount.incrementAndGet()
+                    val diff = MagekiProtocol.diffWithHysteresis(
+                        prevIo4State,
+                        state,
+                        lastSentLever,
+                        invertLever = options.invertLever,
+                        suppressService = suppressService,
+                        leverDeadband = options.leverDeadband,
+                    )
+                    prevIo4State = state
+                    lastSentLever = diff.lastSentLever
+                    if (diff.frames.isNotEmpty()) {
+                        magekiTransport?.sendFrames(diff.frames)
+                    }
+                    handleCardButtonState(state.opButtons)
+                    if (diff.frames.isNotEmpty() || (total % 30L == 0L)) {
+                        updateSnapshot {
+                            it.copy(
+                                lastState = state,
+                                inputPackets = total,
+                                lastError = null,
+                            )
+                        }
+                    }
+                }
+
+                override fun onDisconnected(reason: String) {
+                    closeUsb(reason)
+                }
+            })
+            val label = dev.productName?.takeIf { it.isNotBlank() } ?: dev.deviceName
+            updateSnapshot {
+                it.copy(usbConnected = true, deviceName = label, lastError = null)
+            }
+        } catch (t: Throwable) {
+            updateSnapshot {
+                it.copy(usbConnected = false, lastError = t.message ?: t.javaClass.simpleName)
+            }
+        }
+    }
+
+    @Synchronized
+    private fun closeUsb(reason: String) {
+        usbTransport?.let {
+            try {
+                it.close()
+            } catch (_: Throwable) {
+            }
+        }
+        usbTransport = null
+        prevIo4State = null
+        updateSnapshot { it.copy(usbConnected = false, deviceName = "", lastError = reason) }
+    }
+
+    fun triggerManualAimeScan(durationMs: Long = 1000L): Boolean {
+        if (!running.get() || aimeBcd == null) return false
+        val targetUntil = System.currentTimeMillis() + durationMs
+        synchronized(scanLock) {
+            if (targetUntil > manualScanUntilMs) {
+                manualScanUntilMs = targetUntil
+            }
+            syncScanStateLocked(true)
+        }
+        Thread({
+            try {
+                Thread.sleep(durationMs)
+            } catch (_: InterruptedException) {
+                return@Thread
+            }
+            if (!running.get()) return@Thread
+            synchronized(scanLock) {
+                val active = lastButtonCardPressed || System.currentTimeMillis() < manualScanUntilMs
+                syncScanStateLocked(active)
+            }
+        }, "Rainbow-ManualScanRelease").start()
+        return true
+    }
+
+    private fun isCardButtonPressed(opButtons: Int): Boolean = when (options.cardButtonMode) {
+        CardButtonMode.OFF -> false
+        CardButtonMode.COIN -> (opButtons and RainbowIo4Protocol.OP_COIN) != 0
+        CardButtonMode.SERVICE -> (opButtons and RainbowIo4Protocol.OP_SERVICE) != 0
+        CardButtonMode.COIN_OR_SERVICE ->
+            (opButtons and (RainbowIo4Protocol.OP_COIN or RainbowIo4Protocol.OP_SERVICE)) != 0
+    }
+
+    private fun handleCardButtonState(opButtons: Int) {
+        if (options.cardButtonMode == CardButtonMode.OFF) return
+        val pressed = isCardButtonPressed(opButtons)
+        if (scanByButtonEnabled) {
+            synchronized(scanLock) {
+                lastButtonCardPressed = pressed
+                val active = pressed || System.currentTimeMillis() < manualScanUntilMs
+                syncScanStateLocked(active)
+            }
+        } else if (pressed != lastButtonCardPressed) {
+            lastButtonCardPressed = pressed
+            options.onCardButtonFallback?.invoke(pressed)
+        }
+    }
+
+    private fun syncScanStateLocked(active: Boolean) {
+        if (active == lastScanActive) return
+        val bcd = aimeBcd ?: return
+        lastScanActive = active
+        val frame = if (active) MagekiProtocol.encodeScanAimeBcd(bcd) else MagekiProtocol.encodeScanIdle()
+        magekiTransport?.sendFrame(frame)
+    }
+
+    private fun updateSnapshot(transform: (BridgeSnapshot) -> BridgeSnapshot) {
+        val next = synchronized(stateLock) {
+            transform(snapshot).also { snapshot = it }
+        }
+        onSnapshot(next)
+    }
+
+    private fun enqueueLedReport(report: ByteArray) {
+        ledLock.withLock {
+            latestLedReport = report
+            ledCondition.signalAll()
+        }
+    }
+
+    private fun runLedWriterLoop() {
+        while (running.get()) {
+            val payload: ByteArray? = ledLock.withLock {
+                while (running.get() && latestLedReport == null) {
+                    try {
+                        ledCondition.await(250L, TimeUnit.MILLISECONDS)
+                    } catch (_: InterruptedException) {
+                        return
+                    }
+                }
+                latestLedReport.also { latestLedReport = null }
+            }
+            if (payload != null) {
+                usbTransport?.writeLedReport(payload)
+            }
+        }
+    }
+
+    override fun close() {
+        if (!running.compareAndSet(true, false)) return
+        ledLock.withLock {
+            latestLedReport = null
+            ledCondition.signalAll()
+        }
+        reconnectThread?.interrupt()
+        ledThread?.interrupt()
+        closeUsb("Stopped")
+        magekiTransport?.close()
+        magekiTransport = null
+        updateSnapshot { it.copy(running = false, magekiConnected = false) }
+    }
+}

@@ -1,0 +1,152 @@
+package io.sageki.rainbow.core
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class ProtocolTest {
+
+    private fun makeIdleReport(rawLever: Int = 0x8000): ByteArray {
+        val buf = ByteArray(RainbowIo4Protocol.INPUT_REPORT_SIZE)
+        buf[0] = RainbowIo4Protocol.INPUT_REPORT_ID.toByte()
+        buf[1] = (rawLever and 0xFF).toByte()
+        buf[2] = ((rawLever ushr 8) and 0xFF).toByte()
+        // Active-low idle bits set to 1 (RIGHT_SIDE + LEFT_SIDE)
+        buf[29] = 0x00
+        buf[30] = 0x40
+        buf[32] = 0x80.toByte()
+        return buf
+    }
+
+    @Test
+    fun leverBoundariesMatchSegatools() {
+        assertEquals(0.toShort(), RainbowIo4Protocol.convertRawLever(0x8000))
+        assertEquals(16384.toShort(), RainbowIo4Protocol.convertRawLever(0x4000))
+        assertEquals((-16384).toShort(), RainbowIo4Protocol.convertRawLever(0xC000))
+        assertEquals((-32768).toShort(), RainbowIo4Protocol.convertRawLever(0x0000))
+        assertEquals((-32767).toShort(), RainbowIo4Protocol.convertRawLever(0xFFFF))
+    }
+
+    @Test
+    fun allButtonsMatchPolarityAndBitmasks() {
+        val idle = RainbowIo4Protocol.parseInputReport(makeIdleReport())
+        assertNotNull(idle)
+        assertEquals(0, idle!!.opButtons)
+        assertEquals(0, idle.leftButtons)
+        assertEquals(0, idle.rightButtons)
+
+        data class Case(val byteIdx: Int, val mask: Int, val activeLow: Boolean, val kind: String, val flag: Int)
+        val cases = listOf(
+            Case(30, 0x02, false, "op", RainbowIo4Protocol.OP_TEST),
+            Case(29, 0x40, false, "op", RainbowIo4Protocol.OP_SERVICE),
+            Case(32, 0x02, false, "op", RainbowIo4Protocol.OP_COIN),
+            Case(29, 0x01, false, "left", RainbowIo4Protocol.BTN_A),
+            Case(29, 0x20, false, "left", RainbowIo4Protocol.BTN_B),
+            Case(29, 0x10, false, "left", RainbowIo4Protocol.BTN_C),
+            Case(32, 0x80, true, "left", RainbowIo4Protocol.BTN_SIDE),
+            Case(32, 0x40, false, "left", RainbowIo4Protocol.BTN_MENU),
+            Case(29, 0x02, false, "right", RainbowIo4Protocol.BTN_A),
+            Case(31, 0x01, false, "right", RainbowIo4Protocol.BTN_B),
+            Case(30, 0x80, false, "right", RainbowIo4Protocol.BTN_C),
+            Case(30, 0x40, true, "right", RainbowIo4Protocol.BTN_SIDE),
+            Case(30, 0x20, false, "right", RainbowIo4Protocol.BTN_MENU),
+        )
+
+        for (c in cases) {
+            val report = makeIdleReport()
+            val cur = report[c.byteIdx].toInt() and 0xFF
+            report[c.byteIdx] = (if (c.activeLow) (cur and c.mask.inv()) else (cur or c.mask)).toByte()
+            val parsed = RainbowIo4Protocol.parseInputReport(report)!!
+            when (c.kind) {
+                "op" -> assertEquals(c.flag, parsed.opButtons)
+                "left" -> assertEquals(c.flag, parsed.leftButtons)
+                "right" -> assertEquals(c.flag, parsed.rightButtons)
+            }
+        }
+    }
+
+    @Test
+    fun ledReportMapsAll18Channels() {
+        val expected = listOf(
+            2 to 7, 2 to 4, 2 to 6, 2 to 3, 2 to 5, 2 to 2, 2 to 1, 2 to 0,
+            3 to 7, 3 to 6, 3 to 5, 3 to 4, 3 to 3, 3 to 2, 3 to 1, 3 to 0,
+            4 to 7, 4 to 6,
+        )
+        for ((ch, target) in expected.withIndex()) {
+            val channels = ByteArray(18)
+            channels[ch] = 1
+            val pkt = RainbowIo4Protocol.encodeLedReport(channels)
+            assertEquals(63, pkt.size)
+            assertEquals(0x10.toByte(), pkt[0])
+            assertEquals(0x04.toByte(), pkt[1])
+            for (b in 2..4) {
+                val want = if (b == target.first) (1 shl target.second) else 0
+                assertEquals(want, pkt[b].toInt() and 0xFF)
+            }
+        }
+    }
+
+    @Test
+    fun magekiCodecAndDiff() {
+        assertArrayEquals(byteArrayOf(1, 0, 1), MagekiProtocol.encodeButtonStatus(0, true))
+        assertArrayEquals(byteArrayOf(2, 0x00, 0x80.toByte()), MagekiProtocol.encodeMoveLever(Short.MIN_VALUE))
+
+        val setLed = ByteArray(19)
+        setLed[0] = MagekiProtocol.MSG_SET_LED.toByte()
+        setLed[1] = 1
+        setLed[18] = 255.toByte()
+        val decoded = MagekiProtocol.tryDecodeFrame(setLed)
+        assertNotNull(decoded)
+        assertEquals(19, decoded!!.consumed)
+        val ledFrame = decoded.frame as MagekiProtocol.GameFrame.SetLed
+        assertEquals(1, ledFrame.channels[0].toInt() and 0xFF)
+        assertEquals(255, ledFrame.channels[17].toInt() and 0xFF)
+
+        assertNull(MagekiProtocol.tryDecodeFrame(byteArrayOf(MagekiProtocol.MSG_SET_LED.toByte(), 1, 2)))
+
+        val s0 = RainbowIo4State(0x8000, 0, 0, 0, 0)
+        val s1 = RainbowIo4State(0x4000, 16384, RainbowIo4Protocol.OP_TEST, RainbowIo4Protocol.BTN_A, RainbowIo4Protocol.BTN_C)
+        val diff = MagekiProtocol.diffToFrames(s0, s1)
+        assertEquals(4, diff.size)
+        assertArrayEquals(MagekiProtocol.encodeButtonStatus(MagekiProtocol.BTN_L1, true), diff[0])
+        assertArrayEquals(MagekiProtocol.encodeButtonStatus(MagekiProtocol.BTN_R3, true), diff[1])
+        assertArrayEquals(MagekiProtocol.encodeMoveLever(16384), diff[2])
+        assertArrayEquals(MagekiProtocol.encodeTest(true), diff[3])
+
+        val bcd = MagekiProtocol.parseAimeAccessCode("0123 4567-8901 2345 6789")
+        assertNotNull(bcd)
+        assertArrayEquals(
+            byteArrayOf(
+                0x03, 0x01, 0x01, 0x23, 0x45, 0x67,
+                0x89.toByte(), 0x01, 0x23, 0x45, 0x67, 0x89.toByte(),
+            ),
+            MagekiProtocol.encodeScanAimeBcd(bcd!!),
+        )
+        assertNull(MagekiProtocol.parseAimeAccessCode("12345"))
+
+        val sService = RainbowIo4State(0x8000, 0, RainbowIo4Protocol.OP_SERVICE, 0, 0)
+        val suppressed = MagekiProtocol.diffToFrames(RainbowIo4State(0x8000, 0, 0, 0, 0), sService, suppressService = true)
+        assertEquals(0, suppressed.size)
+
+        val d0 = MagekiProtocol.diffWithHysteresis(null, RainbowIo4State(0x8000, 0, 0, 0, 0), null, leverDeadband = 96)
+        assertEquals(0.toShort(), d0.lastSentLever)
+        val d1 = MagekiProtocol.diffWithHysteresis(
+            RainbowIo4State(0x8000, 0, 0, 0, 0),
+            RainbowIo4State(0x7FD8, 40, 0, 0, 0),
+            d0.lastSentLever,
+            leverDeadband = 96,
+        )
+        assertEquals(0, d1.frames.size)
+        assertEquals(0.toShort(), d1.lastSentLever)
+        val d2 = MagekiProtocol.diffWithHysteresis(
+            RainbowIo4State(0x7FD8, 40, 0, 0, 0),
+            RainbowIo4State(0x7F90, 112, 0, 0, 0),
+            d1.lastSentLever,
+            leverDeadband = 96,
+        )
+        assertEquals(1, d2.frames.size)
+        assertEquals(112.toShort(), d2.lastSentLever)
+    }
+}

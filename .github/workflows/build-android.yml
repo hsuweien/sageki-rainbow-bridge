@@ -1,0 +1,43 @@
+name: Build Android Bridge & NPatch Module
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Run core unit tests & assemble APKs
+        run: |
+          gradle -p android \
+            :io4-mageki-core:testDebugUnitTest \
+            :app-bridge:assembleDebug \
+            :xposed-npatch-module:assembleDebug
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: sageki-rainbow-android-apks
+          path: |
+            android/app-bridge/build/outputs/apk/debug/*.apk
+            android/xposed-npatch-module/build/outputs/apk/debug/*.apk
