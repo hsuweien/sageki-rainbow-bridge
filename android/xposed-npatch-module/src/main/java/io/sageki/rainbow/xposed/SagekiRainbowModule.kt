@@ -118,6 +118,9 @@ class SagekiRainbowModule : XposedModule() {
                             applyConfigUpdate(activity, updated)
                         }
                         applyPhoneNfcState(activity)
+                        if (activeConfig.lunaticFixEnabled) {
+                            LunaticFixNative.reportStatusToProvider(activity)
+                        }
                         requestControllerPermissionIfNeeded(activity, activeConfig.controllerType)
                         engine?.onDeviceAttachedOrPermitted(null)
                     }

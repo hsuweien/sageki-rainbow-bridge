@@ -34,6 +34,14 @@ class ConfigProvider : ContentProvider() {
                 Bundle()
             }
 
+            ModuleConfig.METHOD_SAVE_LUNATIC_STATUS -> {
+                val status = arg?.trim().orEmpty()
+                if (status.isNotEmpty()) {
+                    prefs.edit().putString(ModuleConfig.KEY_LUNATIC_STATUS, status).apply()
+                }
+                Bundle()
+            }
+
             else -> null
         }
     }

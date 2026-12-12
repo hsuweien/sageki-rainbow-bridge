@@ -443,11 +443,20 @@ class ModuleSettingsActivity : AppCompatActivity() {
             true
         }.getOrDefault(false)
 
+        val prefs = getSharedPreferences(ModuleConfig.PREFS_NAME, Context.MODE_PRIVATE)
+        val lunaticStatus = if (!switchLunaticFix.isChecked) {
+            "已關閉"
+        } else {
+            prefs.getString(ModuleConfig.KEY_LUNATIC_STATUS, null)?.takeIf { it.isNotBlank() }
+                ?: "尚未啟動 SaGEKI（啟動遊戲後回到此頁可查看掛載結果）"
+        }
+
         val notes = listOf(lastUsbNote, lastSyncNote).filter { it.isNotBlank() }
         txtStatus.text = buildString {
             appendLine("目標遊戲: ${ModuleConfig.TARGET_PACKAGE} (${if (sagekiInstalled) "已安裝" else "未安裝"})")
             appendLine("手台偵測: $usbLine")
             appendLine("NFC 狀態: $nfcLine")
+            appendLine("白譜修補: $lunaticStatus")
             if (notes.isNotEmpty()) {
                 append("訊息    : ${notes.joinToString(" / ")}")
             } else {

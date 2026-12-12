@@ -5,8 +5,11 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
+#include <string>
 
 #include "shadowhook.h"
 
@@ -49,7 +52,20 @@ using fn_il2cpp_method_is_instance = bool (*)(const MethodInfo* method);
 using fn_il2cpp_field_get_offset = size_t (*)(FieldInfo* field);
 using fn_il2cpp_array_length = uint32_t (*)(Il2CppArray* array);
 using fn_il2cpp_array_object_header_size = uint32_t (*)();
+using fn_il2cpp_object_unbox = void* (*)(Il2CppObject* obj);
 using fn_il2cpp_runtime_invoke = Il2CppObject* (*)(const MethodInfo* method, void* obj, void** params, Il2CppException** exc);
+
+using fn_shadowhook_init = int (*)(shadowhook_mode_t default_mode, bool debuggable);
+using fn_shadowhook_hook_func_addr = void* (*)(void* func_addr, void* new_addr, void** orig_addr);
+using fn_shadowhook_get_errno = int (*)();
+using fn_shadowhook_to_errmsg = const char* (*)(int error_number);
+
+struct ShadowHookApi {
+    fn_shadowhook_init init = nullptr;
+    fn_shadowhook_hook_func_addr hook_func_addr = nullptr;
+    fn_shadowhook_get_errno get_errno = nullptr;
+    fn_shadowhook_to_errmsg to_errmsg = nullptr;
+};
 
 struct Il2CppApi {
     fn_il2cpp_domain_get domain_get = nullptr;
@@ -71,41 +87,133 @@ struct Il2CppApi {
     fn_il2cpp_field_get_offset field_get_offset = nullptr;
     fn_il2cpp_array_length array_length = nullptr;
     fn_il2cpp_array_object_header_size array_object_header_size = nullptr;
+    fn_il2cpp_object_unbox object_unbox = nullptr;
     fn_il2cpp_runtime_invoke runtime_invoke = nullptr;
 };
 
+ShadowHookApi g_sh{};
 Il2CppApi g_api{};
 
 const MethodInfo* g_dataMgrGetInstance = nullptr;
 const MethodInfo* g_dataMgrGetMusicData = nullptr;
 const MethodInfo* g_musicDataGetFumenData = nullptr;
+const MethodInfo* g_musicDataGetIsLunatic = nullptr;
+const MethodInfo* g_musicDataGetIsReMaster = nullptr;
 size_t g_fumenIsExistOffset = 0;
 uint32_t g_arrayHeaderSize = 0;
 std::atomic<bool> g_metadataReady{false};
+std::atomic<bool> g_lunaticFlagsReady{false};
 
 std::atomic<bool> g_installStarted{false};
+std::atomic<int> g_hooksInstalled{0};
+std::atomic<int> g_rewriteCount{0};
 
-using fn_TryBeginNativeDirectoryJoin_Static = uint8_t (*)(
+std::mutex g_statusMutex;
+std::string g_statusPhase = "idle";
+std::string g_metaState = "pending";
+std::string g_lastRewrite;
+std::string g_shadowhookPath;
+
+void setStatusPhase(const std::string& phase) {
+    std::lock_guard<std::mutex> lock(g_statusMutex);
+    g_statusPhase = phase;
+}
+
+void setMetaState(const std::string& state) {
+    std::lock_guard<std::mutex> lock(g_statusMutex);
+    g_metaState = state;
+}
+
+void recordRewrite(int32_t musicId, int32_t fromDif, int32_t toDif, const char* via) {
+    g_rewriteCount.fetch_add(1, std::memory_order_relaxed);
+    char buf[96];
+    std::snprintf(buf, sizeof(buf), "%d:%d->%d(%s)", musicId, fromDif, toDif, via ? via : "?");
+    std::lock_guard<std::mutex> lock(g_statusMutex);
+    g_lastRewrite = buf;
+}
+
+std::string buildStatusString() {
+    std::lock_guard<std::mutex> lock(g_statusMutex);
+    std::string out = g_statusPhase;
+    out += " hooks=";
+    out += std::to_string(g_hooksInstalled.load(std::memory_order_relaxed));
+    out += "/5 meta=";
+    out += g_metaState;
+    out += " rewrites=";
+    out += std::to_string(g_rewriteCount.load(std::memory_order_relaxed));
+    if (!g_lastRewrite.empty()) {
+        out += " last=";
+        out += g_lastRewrite;
+    }
+    return out;
+}
+
+using fn_TryBeginNativeDirectoryJoin = uint8_t (*)(
     uint32_t hostIp, int32_t musicId, int32_t difficulty, void* arg3, void* arg4, const void* methodInfo);
 
-using fn_TryBeginNativeDirectoryJoin_Inst = uint8_t (*)(
-    void* self, int32_t musicId, int32_t difficulty, void* arg2, void* arg3, void* arg4, const void* methodInfo);
+using fn_TryBeginNativeRecruit = uint8_t (*)(
+    int32_t musicId, int32_t difficulty, void* arg2, void* arg3, const void* methodInfo);
+
+using fn_CaptureSongSnapshot = void* (*)(
+    void* self, int32_t musicId, int32_t difficulty, const void* methodInfo);
+
+using fn_VerifyReadyChart = uint8_t (*)(
+    int32_t musicId, int32_t difficulty, void* arg2, const void* methodInfo);
 
 using fn_ReadCollabRelaySong = void* (*)(
     void* self, int32_t musicId, int32_t selectedDifficulty, const void* methodInfo);
 
-fn_TryBeginNativeDirectoryJoin_Static g_origJoinStatic = nullptr;
-fn_TryBeginNativeDirectoryJoin_Inst g_origJoinInst = nullptr;
+fn_TryBeginNativeDirectoryJoin g_origJoin = nullptr;
+fn_TryBeginNativeRecruit g_origRecruit = nullptr;
+fn_CaptureSongSnapshot g_origCaptureSnapshot = nullptr;
+fn_VerifyReadyChart g_origVerifyReadyChart = nullptr;
 fn_ReadCollabRelaySong g_origReadCollabRelaySong = nullptr;
 
 template <typename T>
 bool resolveSym(void* handle, const char* name, T& out) {
     void* p = dlsym(handle, name);
     if (!p) {
-        LOGE("Missing symbol in libil2cpp.so: %s", name);
+        LOGE("Missing symbol: %s", name);
         return false;
     }
     out = reinterpret_cast<T>(p);
+    return true;
+}
+
+bool initShadowHookApi() {
+    std::string hint;
+    {
+        std::lock_guard<std::mutex> lock(g_statusMutex);
+        hint = g_shadowhookPath;
+    }
+
+    void* handle = nullptr;
+    if (!hint.empty() && hint != "libshadowhook.so") {
+        handle = dlopen(hint.c_str(), RTLD_NOW | RTLD_LOCAL);
+        if (!handle) {
+            LOGW("dlopen(%s) failed: %s", hint.c_str(), dlerror());
+        }
+    }
+    if (!handle) {
+        handle = dlopen("libshadowhook.so", RTLD_NOW | RTLD_NOLOAD);
+    }
+    if (!handle) {
+        handle = dlopen("libshadowhook.so", RTLD_NOW | RTLD_LOCAL);
+    }
+    if (!handle) {
+        const char* err = dlerror();
+        LOGE("Unable to dlopen libshadowhook.so: %s", err ? err : "unknown");
+        setStatusPhase(std::string("err:shadowhook_dlopen:") + (err ? err : "unknown"));
+        return false;
+    }
+
+    if (!resolveSym(handle, "shadowhook_init", g_sh.init) ||
+        !resolveSym(handle, "shadowhook_hook_func_addr", g_sh.hook_func_addr) ||
+        !resolveSym(handle, "shadowhook_get_errno", g_sh.get_errno) ||
+        !resolveSym(handle, "shadowhook_to_errmsg", g_sh.to_errmsg)) {
+        setStatusPhase("err:shadowhook_dlsym");
+        return false;
+    }
     return true;
 }
 
@@ -129,6 +237,7 @@ bool initIl2CppApi(void* handle) {
            resolveSym(handle, "il2cpp_field_get_offset", g_api.field_get_offset) &&
            resolveSym(handle, "il2cpp_array_length", g_api.array_length) &&
            resolveSym(handle, "il2cpp_array_object_header_size", g_api.array_object_header_size) &&
+           resolveSym(handle, "il2cpp_object_unbox", g_api.object_unbox) &&
            resolveSym(handle, "il2cpp_runtime_invoke", g_api.runtime_invoke);
 }
 
@@ -165,109 +274,175 @@ const MethodInfo* findPropertyGetterInHierarchy(Il2CppClass* klass, const char* 
         if (fallbackMethodName) {
             const MethodInfo* m = g_api.class_get_method_from_name(cur, fallbackMethodName, 0);
             if (m) return m;
+            void* iter = nullptr;
+            const MethodInfo* it = nullptr;
+            while ((it = g_api.class_get_methods(cur, &iter)) != nullptr) {
+                const char* nm = g_api.method_get_name(it);
+                if (nm && std::strcmp(nm, fallbackMethodName) == 0 && g_api.method_get_param_count(it) == 0) {
+                    return it;
+                }
+            }
         }
     }
     return nullptr;
 }
 
-bool resolveMusicMetadata(const Il2CppImage* assemblyCSharp) {
+void resolveMusicMetadata(const Il2CppImage* assemblyCSharp) {
     Il2CppClass* dmClass = g_api.class_from_name(assemblyCSharp, "MU3.Data", "DataManager");
     Il2CppClass* mdClass = g_api.class_from_name(assemblyCSharp, "MU3.Data", "MusicData");
     Il2CppClass* fdClass = g_api.class_from_name(assemblyCSharp, "MU3.Data", "FumenData");
-    if (!dmClass || !mdClass || !fdClass) {
-        LOGE("Failed to locate MU3.Data classes (dm=%p, md=%p, fd=%p)", dmClass, mdClass, fdClass);
-        return false;
+    if (!dmClass || !mdClass) {
+        LOGW("MU3.Data classes missing (dm=%p, md=%p, fd=%p); using musicId>=8000 fallback", dmClass, mdClass, fdClass);
+        setMetaState("fallback(no_class)");
+        return;
     }
 
     g_dataMgrGetInstance = findPropertyGetterInHierarchy(dmClass, "instance", "get_instance");
     g_dataMgrGetMusicData = g_api.class_get_method_from_name(dmClass, "getMusicData", 1);
+    if (!g_dataMgrGetInstance || !g_dataMgrGetMusicData) {
+        LOGW("DataManager accessors missing (inst=%p, getMusic=%p); using musicId>=8000 fallback",
+             g_dataMgrGetInstance, g_dataMgrGetMusicData);
+        setMetaState("fallback(no_dm)");
+        return;
+    }
+
+    g_musicDataGetIsLunatic = findPropertyGetterInHierarchy(mdClass, "isLunatic", "get_isLunatic");
+    g_musicDataGetIsReMaster = findPropertyGetterInHierarchy(mdClass, "isReMaster", "get_isReMaster");
+    if (g_musicDataGetIsLunatic || g_musicDataGetIsReMaster) {
+        g_lunaticFlagsReady.store(true, std::memory_order_release);
+    }
+
     g_musicDataGetFumenData = findPropertyGetterInHierarchy(mdClass, "fumenData", "get_fumenData");
-    FieldInfo* isExistField = g_api.class_get_field_from_name(fdClass, "isExist");
-    if (!g_dataMgrGetInstance || !g_dataMgrGetMusicData || !g_musicDataGetFumenData || !isExistField) {
-        LOGE("Failed to resolve DataManager/MusicData/FumenData members");
-        return false;
-    }
-
-    g_fumenIsExistOffset = g_api.field_get_offset(isExistField);
+    FieldInfo* isExistField = fdClass ? g_api.class_get_field_from_name(fdClass, "isExist") : nullptr;
+    g_fumenIsExistOffset = isExistField ? g_api.field_get_offset(isExistField) : 0;
     g_arrayHeaderSize = g_api.array_object_header_size();
-    if (g_fumenIsExistOffset == 0 || g_arrayHeaderSize == 0) {
-        LOGE("Invalid field/array offsets (isExist=%zu, arrayHdr=%u)", g_fumenIsExistOffset, g_arrayHeaderSize);
-        return false;
-    }
 
-    g_metadataReady.store(true, std::memory_order_release);
-    LOGI("Resolved MU3.Data offsets (isExist=%zu, arrayHdr=%u)", g_fumenIsExistOffset, g_arrayHeaderSize);
-    return true;
+    if (g_musicDataGetFumenData && g_fumenIsExistOffset != 0 && g_arrayHeaderSize != 0) {
+        g_metadataReady.store(true, std::memory_order_release);
+        setMetaState("ok");
+        LOGI("Resolved MU3.Data offsets (isExist=%zu, arrayHdr=%u, flags=%d)",
+             g_fumenIsExistOffset, g_arrayHeaderSize, g_lunaticFlagsReady.load() ? 1 : 0);
+    } else if (g_lunaticFlagsReady.load(std::memory_order_acquire)) {
+        setMetaState("flags_only");
+        LOGW("FumenData.isExist unavailable (fd=%p, fumen=%p, off=%zu); using isLunatic/isReMaster",
+             fdClass, g_musicDataGetFumenData, g_fumenIsExistOffset);
+    } else {
+        setMetaState("fallback(no_fumen)");
+        LOGW("MusicData inspection incomplete; using musicId>=8000 fallback");
+    }
 }
 
-int32_t resolveEffectiveDifficulty(int32_t musicId, int32_t difficulty) {
-    if (!g_metadataReady.load(std::memory_order_acquire)) {
-        return difficulty;
-    }
+bool readUnboxedBool(const MethodInfo* getter, Il2CppObject* target) {
+    if (!getter || !target) return false;
+    Il2CppException* exc = nullptr;
+    Il2CppObject* ret = g_api.runtime_invoke(getter, target, nullptr, &exc);
+    if (exc != nullptr || ret == nullptr) return false;
+    const auto* val = reinterpret_cast<const uint8_t*>(g_api.object_unbox(ret));
+    return val != nullptr && *val != 0;
+}
+
+int32_t resolveEffectiveDifficulty(int32_t musicId, int32_t difficulty, const char* via) {
     if (difficulty < 0 || difficulty >= 4) {
         return difficulty;
     }
 
-    Il2CppException* exc = nullptr;
-    Il2CppObject* dm = g_api.runtime_invoke(g_dataMgrGetInstance, nullptr, nullptr, &exc);
-    if (exc != nullptr || dm == nullptr) {
-        return difficulty;
+    bool metaReady = g_metadataReady.load(std::memory_order_acquire);
+    bool flagsReady = g_lunaticFlagsReady.load(std::memory_order_acquire);
+
+    if ((metaReady || flagsReady) && g_dataMgrGetInstance && g_dataMgrGetMusicData) {
+        Il2CppException* exc = nullptr;
+        Il2CppObject* dm = g_api.runtime_invoke(g_dataMgrGetInstance, nullptr, nullptr, &exc);
+        if (exc == nullptr && dm != nullptr) {
+            exc = nullptr;
+            void* getMusicArgs[1] = {&musicId};
+            Il2CppObject* md = g_api.runtime_invoke(g_dataMgrGetMusicData, dm, getMusicArgs, &exc);
+            if (exc == nullptr && md != nullptr) {
+                if (metaReady && g_musicDataGetFumenData) {
+                    exc = nullptr;
+                    Il2CppObject* fumenArrObj = g_api.runtime_invoke(g_musicDataGetFumenData, md, nullptr, &exc);
+                    if (exc == nullptr && fumenArrObj != nullptr) {
+                        auto* fumenArr = reinterpret_cast<Il2CppArray*>(fumenArrObj);
+                        if (g_api.array_length(fumenArr) >= 5) {
+                            auto* elems = reinterpret_cast<const uint8_t* const*>(
+                                reinterpret_cast<const uint8_t*>(fumenArr) + g_arrayHeaderSize);
+                            const uint8_t* reqFumen = elems[difficulty];
+                            const uint8_t* lunaticFumen = elems[4];
+                            bool reqExists = reqFumen != nullptr && (*(reqFumen + g_fumenIsExistOffset) != 0);
+                            bool lunaticExists = lunaticFumen != nullptr && (*(lunaticFumen + g_fumenIsExistOffset) != 0);
+                            if (!reqExists && lunaticExists) {
+                                LOGI("[%s] Rewriting difficulty %d -> 4 (fumenData) musicId=%d", via, difficulty, musicId);
+                                recordRewrite(musicId, difficulty, 4, via);
+                                return 4;
+                            }
+                            return difficulty;
+                        }
+                    }
+                }
+
+                if (flagsReady &&
+                    (readUnboxedBool(g_musicDataGetIsLunatic, md) || readUnboxedBool(g_musicDataGetIsReMaster, md))) {
+                    LOGI("[%s] Rewriting difficulty %d -> 4 (isLunatic/isReMaster) musicId=%d", via, difficulty, musicId);
+                    recordRewrite(musicId, difficulty, 4, via);
+                    return 4;
+                }
+                return difficulty;
+            }
+        }
     }
 
-    exc = nullptr;
-    void* getMusicArgs[1] = {&musicId};
-    Il2CppObject* md = g_api.runtime_invoke(g_dataMgrGetMusicData, dm, getMusicArgs, &exc);
-    if (exc != nullptr || md == nullptr) {
-        return difficulty;
-    }
-
-    exc = nullptr;
-    Il2CppObject* fumenArrObj = g_api.runtime_invoke(g_musicDataGetFumenData, md, nullptr, &exc);
-    if (exc != nullptr || fumenArrObj == nullptr) {
-        return difficulty;
-    }
-
-    auto* fumenArr = reinterpret_cast<Il2CppArray*>(fumenArrObj);
-    uint32_t len = g_api.array_length(fumenArr);
-    if (len < 5) {
-        return difficulty;
-    }
-
-    auto* elems = reinterpret_cast<const uint8_t* const*>(reinterpret_cast<const uint8_t*>(fumenArr) + g_arrayHeaderSize);
-    const uint8_t* reqFumen = elems[difficulty];
-    const uint8_t* lunaticFumen = elems[4];
-
-    bool reqExists = reqFumen != nullptr && (*(reqFumen + g_fumenIsExistOffset) != 0);
-    bool lunaticExists = lunaticFumen != nullptr && (*(lunaticFumen + g_fumenIsExistOffset) != 0);
-
-    if (!reqExists && lunaticExists) {
-        LOGI("Rewriting difficulty %d -> 4 (Lunatic/Re:Master) for musicId=%d", difficulty, musicId);
+    // Fallback when DataManager/MusicData metadata could not be queried
+    if (musicId >= 8000) {
+        LOGI("[%s] Rewriting difficulty %d -> 4 (musicId>=8000 fallback) musicId=%d", via, difficulty, musicId);
+        recordRewrite(musicId, difficulty, 4, via);
         return 4;
     }
     return difficulty;
 }
 
-uint8_t hook_TryBeginNativeDirectoryJoin_Static(
+uint8_t hook_TryBeginNativeDirectoryJoin(
     uint32_t hostIp, int32_t musicId, int32_t difficulty, void* arg3, void* arg4, const void* methodInfo) {
-    int32_t effective = resolveEffectiveDifficulty(musicId, difficulty);
-    return g_origJoinStatic(hostIp, musicId, effective, arg3, arg4, methodInfo);
+    int32_t effective = resolveEffectiveDifficulty(musicId, difficulty, "Join");
+    return g_origJoin(hostIp, musicId, effective, arg3, arg4, methodInfo);
 }
 
-uint8_t hook_TryBeginNativeDirectoryJoin_Inst(
-    void* self, int32_t musicId, int32_t difficulty, void* arg2, void* arg3, void* arg4, const void* methodInfo) {
-    int32_t effective = resolveEffectiveDifficulty(musicId, difficulty);
-    return g_origJoinInst(self, musicId, effective, arg2, arg3, arg4, methodInfo);
+uint8_t hook_TryBeginNativeRecruit(
+    int32_t musicId, int32_t difficulty, void* arg2, void* arg3, const void* methodInfo) {
+    int32_t effective = resolveEffectiveDifficulty(musicId, difficulty, "Recruit");
+    return g_origRecruit(musicId, effective, arg2, arg3, methodInfo);
+}
+
+void* hook_CaptureSongSnapshot(
+    void* self, int32_t musicId, int32_t difficulty, const void* methodInfo) {
+    int32_t effective = resolveEffectiveDifficulty(musicId, difficulty, "Snapshot");
+    return g_origCaptureSnapshot(self, musicId, effective, methodInfo);
+}
+
+uint8_t hook_VerifyReadyChart(
+    int32_t musicId, int32_t difficulty, void* arg2, const void* methodInfo) {
+    int32_t effective = resolveEffectiveDifficulty(musicId, difficulty, "Verify");
+    return g_origVerifyReadyChart(musicId, effective, arg2, methodInfo);
 }
 
 void* hook_ReadCollabRelaySong(
     void* self, int32_t musicId, int32_t selectedDifficulty, const void* methodInfo) {
-    int32_t effective = resolveEffectiveDifficulty(musicId, selectedDifficulty);
+    int32_t effective = resolveEffectiveDifficulty(musicId, selectedDifficulty, "ReadSong");
     return g_origReadCollabRelaySong(self, musicId, effective, methodInfo);
 }
 
 void* getNativeMethodPointer(const MethodInfo* method) {
-    // In IL2CPP (including metadata v39), MethodInfo's first pointer field is methodPointer.
     return method ? *reinterpret_cast<void* const*>(method) : nullptr;
+}
+
+bool hookMethod(void* fnPtr, void* proxyPtr, void** origPtr, const char* label) {
+    if (!fnPtr) return false;
+    void* stub = g_sh.hook_func_addr(fnPtr, proxyPtr, origPtr);
+    if (stub != nullptr) {
+        LOGI("Hooked %s @ %p", label, fnPtr);
+        return true;
+    }
+    int err = g_sh.get_errno();
+    LOGE("Failed to hook %s @ %p: %d (%s)", label, fnPtr, err, g_sh.to_errmsg(err));
+    return false;
 }
 
 int installHooks(const Il2CppImage* assemblyCSharp, const Il2CppImage* patchesRuntime) {
@@ -281,39 +456,38 @@ int installHooks(const Il2CppImage* assemblyCSharp, const Il2CppImage* patchesRu
         const MethodInfo* m = nullptr;
         while ((m = g_api.class_get_methods(gameShellClass, &iter)) != nullptr) {
             const char* name = g_api.method_get_name(m);
-            if (!name || std::strcmp(name, "TryBeginNativeDirectoryJoin") != 0) continue;
-
+            if (!name) continue;
             uint32_t pcnt = g_api.method_get_param_count(m);
             bool isInst = g_api.method_is_instance(m);
             void* fnPtr = getNativeMethodPointer(m);
-            if (!fnPtr || pcnt != 5) {
-                LOGW("Skipping TryBeginNativeDirectoryJoin overload (inst=%d, params=%u, ptr=%p)", isInst ? 1 : 0, pcnt, fnPtr);
-                continue;
-            }
 
-            if (!isInst && g_origJoinStatic == nullptr) {
-                void* stub = shadowhook_hook_func_addr(
-                    fnPtr,
-                    reinterpret_cast<void*>(&hook_TryBeginNativeDirectoryJoin_Static),
-                    reinterpret_cast<void**>(&g_origJoinStatic));
-                if (stub != nullptr) {
+            // Hook the 5-param target of TryBeginNativeDirectoryJoin; the 4-param
+            // 12-byte wrapper thunk branches directly into it.
+            if (std::strcmp(name, "TryBeginNativeDirectoryJoin") == 0 && !isInst && pcnt == 5 && !g_origJoin) {
+                if (hookMethod(fnPtr, reinterpret_cast<void*>(&hook_TryBeginNativeDirectoryJoin),
+                               reinterpret_cast<void**>(&g_origJoin),
+                               "CollabRelayGameShell::TryBeginNativeDirectoryJoin(5)")) {
                     hookedCount++;
-                    LOGI("Hooked CollabRelayGameShell::TryBeginNativeDirectoryJoin (static) @ %p", fnPtr);
-                } else {
-                    int err = shadowhook_get_errno();
-                    LOGE("Failed to hook TryBeginNativeDirectoryJoin (static): %d (%s)", err, shadowhook_to_errmsg(err));
                 }
-            } else if (isInst && g_origJoinInst == nullptr) {
-                void* stub = shadowhook_hook_func_addr(
-                    fnPtr,
-                    reinterpret_cast<void*>(&hook_TryBeginNativeDirectoryJoin_Inst),
-                    reinterpret_cast<void**>(&g_origJoinInst));
-                if (stub != nullptr) {
+            // Hook the 4-param target of TryBeginNativeRecruit; the 3-param 12-byte
+            // wrapper thunk branches directly into it.
+            } else if (std::strcmp(name, "TryBeginNativeRecruit") == 0 && !isInst && pcnt == 4 && !g_origRecruit) {
+                if (hookMethod(fnPtr, reinterpret_cast<void*>(&hook_TryBeginNativeRecruit),
+                               reinterpret_cast<void**>(&g_origRecruit),
+                               "CollabRelayGameShell::TryBeginNativeRecruit(4)")) {
                     hookedCount++;
-                    LOGI("Hooked CollabRelayGameShell::TryBeginNativeDirectoryJoin (instance) @ %p", fnPtr);
-                } else {
-                    int err = shadowhook_get_errno();
-                    LOGE("Failed to hook TryBeginNativeDirectoryJoin (instance): %d (%s)", err, shadowhook_to_errmsg(err));
+                }
+            } else if (std::strcmp(name, "CaptureSongSnapshot") == 0 && isInst && pcnt == 2 && !g_origCaptureSnapshot) {
+                if (hookMethod(fnPtr, reinterpret_cast<void*>(&hook_CaptureSongSnapshot),
+                               reinterpret_cast<void**>(&g_origCaptureSnapshot),
+                               "CollabRelayGameShell::CaptureSongSnapshot(2)")) {
+                    hookedCount++;
+                }
+            } else if (std::strcmp(name, "VerifyReadyChart") == 0 && !isInst && pcnt == 3 && !g_origVerifyReadyChart) {
+                if (hookMethod(fnPtr, reinterpret_cast<void*>(&hook_VerifyReadyChart),
+                               reinterpret_cast<void**>(&g_origVerifyReadyChart),
+                               "CollabRelayGameShell::VerifyReadyChart(3)")) {
+                    hookedCount++;
                 }
             }
         }
@@ -328,41 +502,38 @@ int installHooks(const Il2CppImage* assemblyCSharp, const Il2CppImage* patchesRu
         while ((m = g_api.class_get_methods(appClass, &iter)) != nullptr) {
             const char* name = g_api.method_get_name(m);
             if (!name || std::strcmp(name, "readCollabRelaySong") != 0) continue;
-
             uint32_t pcnt = g_api.method_get_param_count(m);
             bool isInst = g_api.method_is_instance(m);
             void* fnPtr = getNativeMethodPointer(m);
-            if (!fnPtr || !isInst || pcnt != 2) {
-                LOGW("Skipping readCollabRelaySong overload (inst=%d, params=%u, ptr=%p)", isInst ? 1 : 0, pcnt, fnPtr);
-                continue;
-            }
-
-            if (g_origReadCollabRelaySong == nullptr) {
-                void* stub = shadowhook_hook_func_addr(
-                    fnPtr,
-                    reinterpret_cast<void*>(&hook_ReadCollabRelaySong),
-                    reinterpret_cast<void**>(&g_origReadCollabRelaySong));
-                if (stub != nullptr) {
+            if (isInst && pcnt == 2 && !g_origReadCollabRelaySong) {
+                if (hookMethod(fnPtr, reinterpret_cast<void*>(&hook_ReadCollabRelaySong),
+                               reinterpret_cast<void**>(&g_origReadCollabRelaySong),
+                               "ApplicationMU3::readCollabRelaySong(2)")) {
                     hookedCount++;
-                    LOGI("Hooked ApplicationMU3::readCollabRelaySong @ %p", fnPtr);
-                } else {
-                    int err = shadowhook_get_errno();
-                    LOGE("Failed to hook readCollabRelaySong: %d (%s)", err, shadowhook_to_errmsg(err));
                 }
             }
         }
     }
 
+    g_hooksInstalled.store(hookedCount, std::memory_order_release);
     return hookedCount;
 }
 
 void* installerThread(void*) {
-    int shInit = shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
-    if (shInit != 0) {
-        LOGE("shadowhook_init failed: %d (%s)", shInit, shadowhook_to_errmsg(shInit));
+    setStatusPhase("init_shadowhook");
+    if (!initShadowHookApi()) {
         return nullptr;
     }
 
+    int shInit = g_sh.init(SHADOWHOOK_MODE_UNIQUE, false);
+    if (shInit != 0) {
+        const char* msg = g_sh.to_errmsg(shInit);
+        LOGE("shadowhook_init failed: %d (%s)", shInit, msg ? msg : "unknown");
+        setStatusPhase(std::string("err:shadowhook_init:") + std::to_string(shInit));
+        return nullptr;
+    }
+
+    setStatusPhase("wait_il2cpp");
     void* il2cppHandle = nullptr;
     for (int i = 0; i < 240; ++i) {
         il2cppHandle = dlopen("libil2cpp.so", RTLD_NOLOAD);
@@ -371,13 +542,16 @@ void* installerThread(void*) {
     }
     if (!il2cppHandle) {
         LOGE("Timed out waiting for libil2cpp.so");
+        setStatusPhase("err:timeout_libil2cpp");
         return nullptr;
     }
 
     if (!initIl2CppApi(il2cppHandle)) {
+        setStatusPhase("err:il2cpp_dlsym");
         return nullptr;
     }
 
+    setStatusPhase("wait_domain");
     Il2CppDomain* domain = nullptr;
     for (int i = 0; i < 240; ++i) {
         domain = g_api.domain_get();
@@ -386,15 +560,18 @@ void* installerThread(void*) {
     }
     if (!domain) {
         LOGE("Timed out waiting for Il2CppDomain");
+        setStatusPhase("err:timeout_domain");
         return nullptr;
     }
 
     Il2CppThread* thread = g_api.thread_attach(domain);
     if (!thread) {
         LOGE("il2cpp_thread_attach failed");
+        setStatusPhase("err:thread_attach");
         return nullptr;
     }
 
+    setStatusPhase("wait_images");
     const Il2CppImage* assemblyCSharp = nullptr;
     const Il2CppImage* patchesRuntime = nullptr;
     for (int i = 0; i < 240; ++i) {
@@ -407,14 +584,15 @@ void* installerThread(void*) {
     if (!assemblyCSharp || !patchesRuntime) {
         LOGE("Timed out waiting for managed images (Assembly-CSharp=%p, SaGEKI.Patches.Runtime=%p)",
              assemblyCSharp, patchesRuntime);
+        setStatusPhase("err:timeout_images");
         g_api.thread_detach(thread);
         return nullptr;
     }
 
-    if (resolveMusicMetadata(assemblyCSharp)) {
-        int hooked = installHooks(assemblyCSharp, patchesRuntime);
-        LOGI("Installed %d/3 Lunatic relay hooks", hooked);
-    }
+    resolveMusicMetadata(assemblyCSharp);
+    int hooked = installHooks(assemblyCSharp, patchesRuntime);
+    setStatusPhase(hooked > 0 ? "ready" : "err:no_hooks");
+    LOGI("Lunatic relay installer finished -> %s", buildStatusString().c_str());
 
     g_api.thread_detach(thread);
     return nullptr;
@@ -423,10 +601,23 @@ void* installerThread(void*) {
 } // namespace
 
 extern "C" JNIEXPORT void JNICALL
-Java_io_sageki_rainbow_xposed_LunaticFixNative_nativeInstallAsync(JNIEnv*, jclass) {
+Java_io_sageki_rainbow_xposed_LunaticFixNative_nativeInstallAsync(JNIEnv* env, jclass, jstring shadowhookPath) {
     bool expected = false;
     if (!g_installStarted.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
         return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(g_statusMutex);
+        g_shadowhookPath.clear();
+        if (shadowhookPath != nullptr) {
+            const char* chars = env->GetStringUTFChars(shadowhookPath, nullptr);
+            if (chars != nullptr) {
+                g_shadowhookPath = chars;
+                env->ReleaseStringUTFChars(shadowhookPath, chars);
+            }
+        }
+        g_statusPhase = "starting";
     }
 
     pthread_t tid{};
@@ -435,6 +626,13 @@ Java_io_sageki_rainbow_xposed_LunaticFixNative_nativeInstallAsync(JNIEnv*, jclas
         pthread_detach(tid);
     } else {
         g_installStarted.store(false, std::memory_order_release);
+        setStatusPhase("err:pthread_create");
         LOGE("pthread_create failed: %d", rc);
     }
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_io_sageki_rainbow_xposed_LunaticFixNative_nativeGetStatus(JNIEnv* env, jclass) {
+    std::string status = buildStatusString();
+    return env->NewStringUTF(status.c_str());
 }

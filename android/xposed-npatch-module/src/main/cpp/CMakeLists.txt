@@ -16,6 +16,13 @@ set_target_properties(sageki_lunatic_fix PROPERTIES
     CXX_EXTENSIONS OFF
 )
 
+# Header-only compile dependency on shadowhook: we dlopen/dlsym libshadowhook.so
+# explicitly at runtime so libsageki_lunatic_fix.so carries no DT_NEEDED entry
+# that Android's isolated linker namespace could fail to resolve under NPatch.
+target_include_directories(sageki_lunatic_fix PRIVATE
+    $<TARGET_PROPERTY:shadowhook::shadowhook,INTERFACE_INCLUDE_DIRECTORIES>
+)
+
 target_compile_options(sageki_lunatic_fix PRIVATE
     -fvisibility=hidden
     -Wall
@@ -28,6 +35,6 @@ target_link_options(sageki_lunatic_fix PRIVATE
 
 target_link_libraries(sageki_lunatic_fix
     PRIVATE
-    shadowhook::shadowhook
     log
+    dl
 )

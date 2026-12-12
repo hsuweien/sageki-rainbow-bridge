@@ -91,6 +91,7 @@ data class ModuleConfig(
         val CONFIG_URI: Uri = Uri.parse("content://$CONFIG_AUTHORITY")
         const val METHOD_GET_CONFIG = "getConfig"
         const val METHOD_SAVE_AIME_CODE = "saveAimeCode"
+        const val METHOD_SAVE_LUNATIC_STATUS = "saveLunaticStatus"
         const val ACTION_SYNC_CONFIG = "io.sageki.rainbow.xposed.SYNC_CONFIG"
         const val EXTRA_CONFIG_BUNDLE = "sageki_rainbow_config"
 
@@ -103,6 +104,7 @@ data class ModuleConfig(
         const val KEY_CARD_BUTTON_MODE = "card_button"
         const val KEY_PHONE_NFC = "phone_nfc"
         const val KEY_LUNATIC_FIX = "lunatic_fix"
+        const val KEY_LUNATIC_STATUS = "lunatic_status"
         const val KEY_AIME_CODE = "aime_code"
 
         fun fromBundle(bundle: Bundle): ModuleConfig {
