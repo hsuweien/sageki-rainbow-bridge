@@ -459,93 +459,25 @@ class ProtocolTest {
     }
 
     @Test
-    fun aimeReaderProtocolAndFeliCaScan() {
-        // 1. Request encoding with 0xE0/0xD0 escaping
-        val req = AimeReaderProtocol.encodeRequest(
-            seq = 0xE0,
-            cmd = AimeReaderProtocol.CMD_MIFARE_KEY_SET_A,
-            payload = byteArrayOf(0xD0.toByte(), 0x57, 0xE0.toByte()),
-        )
-        assertEquals(0xE0.toByte(), req[0])
-        assertTrue(req.count { it == 0xE0.toByte() } == 1)
-
-        // 2. Response decoding: normal + escaped (0xD0 0xDF -> 0xE0, 0xD0 0xCF -> 0xD0) + fragmented chunks
-        fun encodeTestResponse(seq: Int, cmd: Int, status: Int, payload: ByteArray): ByteArray {
-            val frameLen = 6 + payload.size
-            val logical = ByteArray(frameLen + 1)
-            logical[0] = frameLen.toByte()
-            logical[1] = 0x00
-            logical[2] = (seq and 0xFF).toByte()
-            logical[3] = (cmd and 0xFF).toByte()
-            logical[4] = (status and 0xFF).toByte()
-            logical[5] = payload.size.toByte()
-            System.arraycopy(payload, 0, logical, 6, payload.size)
-            var sum = 0
-            for (i in 0 until frameLen) sum = (sum + (logical[i].toInt() and 0xFF)) and 0xFF
-            logical[frameLen] = sum.toByte()
-            val out = ArrayList<Byte>(logical.size + 4)
-            out.add(AimeReaderProtocol.SYNC.toByte())
-            for (raw in logical) {
-                val v = raw.toInt() and 0xFF
-                if (v == 0xE0 || v == 0xD0) {
-                    out.add(0xD0.toByte())
-                    out.add(((v - 1) and 0xFF).toByte())
-                } else {
-                    out.add(v.toByte())
-                }
-            }
-            return out.toByteArray()
-        }
-
-        val decoder = AimeReaderProtocol.FrameDecoder()
-        val escapedPayload = byteArrayOf(0x01, 0x10, 0x04, 0xE0.toByte(), 0xD0.toByte(), 0x12, 0x34)
-        val wireResp = encodeTestResponse(seq = 0xE0, cmd = AimeReaderProtocol.CMD_CARD_DETECT, status = 0, payload = escapedPayload)
-        val part1 = wireResp.copyOfRange(0, wireResp.size / 2)
-        val part2 = wireResp.copyOfRange(wireResp.size / 2, wireResp.size)
-        assertEquals(0, decoder.feed(part1).size)
-        val decodedList = decoder.feed(part2)
-        assertEquals(1, decodedList.size)
-        assertEquals(0xE0, decodedList[0].seq)
-        assertEquals(AimeReaderProtocol.CMD_CARD_DETECT, decodedList[0].cmd)
-        assertArrayEquals(escapedPayload, decodedList[0].payload)
-
-        val mifareDetected = AimeReaderProtocol.parseCardDetect(decodedList[0].payload)
-        assertTrue(mifareDetected is AimeReaderProtocol.DetectedCard.Mifare)
-        assertArrayEquals(
-            byteArrayOf(0xE0.toByte(), 0xD0.toByte(), 0x12, 0x34),
-            (mifareDetected as AimeReaderProtocol.DetectedCard.Mifare).uid,
-        )
-
-        // Bad checksum rejected
-        val badWire = wireResp.copyOf()
-        badWire[badWire.size - 1] = (badWire[badWire.size - 1].toInt() xor 0x01).toByte()
-        assertEquals(0, decoder.feed(badWire).size)
-
-        // Empty & FeliCa card detection
-        assertNull(AimeReaderProtocol.parseCardDetect(byteArrayOf(0x00)))
-        val idm = byteArrayOf(0x01, 0x2E, 0x45, 0x67, 0x89.toByte(), 0xAB.toByte(), 0xCD.toByte(), 0xEF.toByte())
-        val pmm = byteArrayOf(0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80.toByte())
-        val felicaPayload = byteArrayOf(0x01, 0x20, 0x10) + idm + pmm
-        val felicaDetected = AimeReaderProtocol.parseCardDetect(felicaPayload)
-        assertTrue(felicaDetected is AimeReaderProtocol.DetectedCard.FeliCa)
-        assertArrayEquals(idm, (felicaDetected as AimeReaderProtocol.DetectedCard.FeliCa).idm)
-        assertArrayEquals(pmm, felicaDetected.pmm)
-
-        // MIFARE Block 2 BCD parsing (bytes 6..15)
+    fun aimeCardParserAndFeliCaScan() {
         val validBlock2 = byteArrayOf(
             0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
             0x50, 0x18, 0x88.toByte(), 0x70, 0x86.toByte(), 0x89.toByte(), 0x21, 0x10, 0x52, 0x11,
         )
-        val extracted = AimeReaderProtocol.extractAimeAccessCodeFromBlock2(validBlock2)
+        val extracted = AimeCardParser.extractAimeAccessCodeFromBlock2(validBlock2)
         assertNotNull(extracted)
         assertEquals("50188870868921105211", extracted!!.first)
         assertArrayEquals(validBlock2.copyOfRange(6, 16), extracted.second)
 
         val nonBcdBlock = validBlock2.copyOf().apply { this[10] = 0xAB.toByte() }
-        assertNull(AimeReaderProtocol.extractAimeAccessCodeFromBlock2(nonBcdBlock))
-        assertNull(AimeReaderProtocol.extractAimeAccessCodeFromBlock2(ByteArray(16)))
+        assertNull(AimeCardParser.extractAimeAccessCodeFromBlock2(nonBcdBlock))
+        assertNull(AimeCardParser.extractAimeAccessCodeFromBlock2(ByteArray(16)))
+        assertNull(AimeCardParser.bcdToAccessCodeString(ByteArray(9)))
 
-        // Mageki FeliCa 20-byte scan packet
+        val idm = byteArrayOf(0x01, 0x2E, 0x45, 0x67, 0x89.toByte(), 0xAB.toByte(), 0xCD.toByte(), 0xEF.toByte())
+        val pmm = byteArrayOf(0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80.toByte())
+        assertEquals("012E456789ABCDEF", AimeCardParser.formatHex(idm))
+
         val felicaFrame = MagekiProtocol.encodeScanFeliCa(idm, pmm, byteArrayOf(0x88.toByte(), 0xB4.toByte()))
         assertEquals(20, felicaFrame.size)
         assertEquals(MagekiProtocol.MSG_SCAN.toByte(), felicaFrame[0])

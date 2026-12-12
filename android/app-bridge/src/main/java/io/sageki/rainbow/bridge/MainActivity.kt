@@ -15,6 +15,8 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkRequest
+import android.nfc.NfcAdapter
+import android.nfc.Tag
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -37,6 +39,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import io.sageki.rainbow.core.AimeCardParser
 import io.sageki.rainbow.core.BridgeSnapshot
 import io.sageki.rainbow.core.CardButtonMode
 import io.sageki.rainbow.core.ControllerType
@@ -44,7 +47,6 @@ import io.sageki.rainbow.core.MagekiMode
 import io.sageki.rainbow.core.MagekiProtocol
 import io.sageki.rainbow.core.UsbIo4Transport
 import io.sageki.rainbow.core.UsbOntrollerTransport
-import io.sageki.rainbow.core.UsbSerialTransport
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import kotlin.math.roundToInt
@@ -60,7 +62,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchLed: SwitchCompat
     private lateinit var switchInvertLever: SwitchCompat
     private lateinit var switchCardButton: SwitchCompat
-    private lateinit var switchCardReader: SwitchCompat
+    private lateinit var switchPhoneNfc: SwitchCompat
     private lateinit var switchKeepScreenOn: SwitchCompat
     private lateinit var editAimeCode: EditText
     private lateinit var txtLocalIps: TextView
@@ -72,6 +74,26 @@ class MainActivity : AppCompatActivity() {
     private var serviceBound = false
     private var receiverRegistered = false
     private var lastSyncedReaderCode: String = ""
+    private var nfcAdapter: NfcAdapter? = null
+    private var nfcReaderEnabled = false
+    private var lastNfcUiNote: String = ""
+    private var lastNfcTagKey: String = ""
+    private var lastNfcTagAtMs: Long = 0L
+    private var latestSnapshot = BridgeSnapshot()
+
+    private val nfcReaderCallback = NfcAdapter.ReaderCallback { tag: Tag? ->
+        if (tag == null) return@ReaderCallback
+        val tagBytes = tag.id ?: ByteArray(0)
+        val tagKey = if (tagBytes.isNotEmpty()) AimeCardParser.formatHex(tagBytes) else ""
+        val now = System.currentTimeMillis()
+        if (tagKey.isNotEmpty() && tagKey == lastNfcTagKey && (now - lastNfcTagAtMs) < 1000L) {
+            return@ReaderCallback
+        }
+        lastNfcTagKey = tagKey
+        lastNfcTagAtMs = now
+        val result = PhoneNfcCardReader.readTag(tag)
+        runOnUiThread { handlePhoneNfcResult(result) }
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
     private var ipRefreshRunning = false
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -112,13 +134,6 @@ class MainActivity : AppCompatActivity() {
                     action = BridgeForegroundService.ACTION_NOTIFY_USB_READY
                 }
                 startService(notifyIntent)
-                if (selectedControllerType() == ControllerType.RAINBOW && switchCardReader.isChecked) {
-                    val usbManager = getSystemService(UsbManager::class.java)
-                    if (requestCardReaderUsbPermissionIfNeeded(usbManager)) {
-                        txtStatus.text = "狀態：已取得 USB 權限，請再允許讀卡機 USB 權限"
-                        return
-                    }
-                }
                 txtStatus.text = "狀態：已取得 USB 權限"
             } else {
                 txtStatus.text = "狀態：使用者拒絕 USB 權限"
@@ -154,13 +169,18 @@ class MainActivity : AppCompatActivity() {
         switchLed = findViewById(R.id.switchLed)
         switchInvertLever = findViewById(R.id.switchInvertLever)
         switchCardButton = findViewById(R.id.switchCardButton)
-        switchCardReader = findViewById(R.id.switchCardReader)
+        switchPhoneNfc = findViewById(R.id.switchPhoneNfc)
         switchKeepScreenOn = findViewById(R.id.switchKeepScreenOn)
         editAimeCode = findViewById(R.id.editAimeCode)
         txtLocalIps = findViewById(R.id.txtLocalIps)
         txtStatus = findViewById(R.id.txtStatus)
         progressLever = findViewById(R.id.progressLever)
         txtTelemetry = findViewById(R.id.txtTelemetry)
+
+        nfcAdapter = NfcAdapter.getDefaultAdapter(this)
+        if (nfcAdapter == null) {
+            switchPhoneNfc.text = "手機／平板 NFC 讀卡（此裝置無 NFC 硬體）"
+        }
 
         spinnerController.adapter = ArrayAdapter(
             this,
@@ -171,9 +191,19 @@ class MainActivity : AppCompatActivity() {
         }
 
         loadPrefs()
+        if (nfcAdapter == null) {
+            switchPhoneNfc.isChecked = false
+            switchPhoneNfc.isEnabled = false
+        }
         updateControllerUi()
         refreshLocalIps()
         requestNotificationPermissionIfNeeded()
+
+        switchPhoneNfc.setOnCheckedChangeListener { _, _ ->
+            savePrefs()
+            updateNfcReaderMode()
+            renderSnapshot(latestSnapshot)
+        }
 
         spinnerController.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
@@ -243,6 +273,17 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    override fun onResume() {
+        super.onResume()
+        updateNfcReaderMode()
+        renderSnapshot(latestSnapshot)
+    }
+
+    override fun onPause() {
+        disableNfcReaderMode()
+        super.onPause()
+    }
+
     override fun onStop() {
         ipRefreshRunning = false
         mainHandler.removeCallbacks(ipRefreshRunnable)
@@ -282,7 +323,6 @@ class MainActivity : AppCompatActivity() {
                 BridgeForegroundService.EXTRA_CARD_BUTTON_MODE,
                 if (switchCardButton.isChecked) CardButtonMode.COIN.name else CardButtonMode.OFF.name,
             )
-            putExtra(BridgeForegroundService.EXTRA_CARD_READER_ENABLED, switchCardReader.isChecked)
         }
         ContextCompat.startForegroundService(this, intent)
     }
@@ -302,13 +342,11 @@ class MainActivity : AppCompatActivity() {
             ControllerType.RAINBOW -> {
                 btnOpenManager.text = "Rainbow Manager 手台配置中心（模式／校準／燈效）"
                 switchCardButton.text = "長按手台 COIN 鍵模擬刷卡（短按投幣）"
-                switchCardReader.visibility = View.VISIBLE
             }
 
             ControllerType.ONTROLLER -> {
                 btnOpenManager.text = "ONTROLLER 設定中心（模式／燈效／校準／按鍵）"
                 switchCardButton.text = "長按 FN2 鍵模擬刷卡（短按 COIN/SERVICE，FN1=TEST）"
-                switchCardReader.visibility = View.GONE
             }
         }
     }
@@ -335,16 +373,6 @@ class MainActivity : AppCompatActivity() {
             return
         }
         grantOrRequestUsbPermission(usbManager, devices.first())
-        if (usbManager.hasPermission(devices.first()) && switchCardReader.isChecked) {
-            requestCardReaderUsbPermissionIfNeeded(usbManager)
-        }
-    }
-
-    private fun requestCardReaderUsbPermissionIfNeeded(usbManager: UsbManager): Boolean {
-        val serialDev = UsbSerialTransport.findCandidateSerialDevices(usbManager)
-            .firstOrNull { !usbManager.hasPermission(it) } ?: return false
-        requestUsbPermissionPrompt(usbManager, serialDev)
-        return true
     }
 
     private fun requestOntrollerUsbPermission(usbManager: UsbManager) {
@@ -387,21 +415,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderSnapshot(snap: BridgeSnapshot) {
+        latestSnapshot = snap
+        val nfcAdapterNow = nfcAdapter
+        val nfcStatusLine = when {
+            nfcAdapterNow == null -> null
+            !switchPhoneNfc.isChecked -> "已關閉"
+            !nfcAdapterNow.isEnabled -> "請於系統設定開啟 NFC"
+            else -> lastNfcUiNote.ifBlank {
+                snap.lastNfcStatus.ifBlank { "待命中（將卡片貼近機背感應）" }
+            }
+        }
         val statusLines = buildString {
             appendLine("服務運行: ${if (snap.running) "ON" else "OFF"}")
             appendLine("USB 裝置: ${if (snap.usbConnected) "已連線 (${snap.deviceName})" else "未連線"}")
-            if (selectedControllerType() == ControllerType.RAINBOW ||
-                snap.cardReaderConnected ||
-                snap.cardReaderStatus.isNotBlank()
-            ) {
-                val readerLabel = when {
-                    snap.cardReaderConnected && snap.cardReaderStatus.isNotBlank() ->
-                        "已連線 (${snap.cardReaderStatus})"
-                    snap.cardReaderConnected -> "已連線"
-                    snap.cardReaderStatus.isNotBlank() -> snap.cardReaderStatus
-                    else -> "未連線"
-                }
-                appendLine("讀卡機  : $readerLabel")
+            if (nfcStatusLine != null) {
+                appendLine("NFC 讀卡: $nfcStatusLine")
             }
             appendLine("Mageki  : ${if (snap.magekiConnected) "已連線 SaGEKI" else "等待連線"}")
             appendLine("封包計數: IN=${snap.inputPackets} / LED=${snap.ledPackets}")
@@ -455,7 +483,7 @@ class MainActivity : AppCompatActivity() {
         switchLed.isChecked = prefs.getBoolean("led", true)
         switchInvertLever.isChecked = prefs.getBoolean("invert_lever", false)
         switchCardButton.isChecked = prefs.getBoolean("card_button", true)
-        switchCardReader.isChecked = prefs.getBoolean("card_reader", true)
+        switchPhoneNfc.isChecked = prefs.getBoolean("phone_nfc", nfcAdapter != null)
         val keepScreen = prefs.getBoolean("keep_screen_on", false)
         switchKeepScreenOn.isChecked = keepScreen
         applyKeepScreenOn(keepScreen)
@@ -471,10 +499,67 @@ class MainActivity : AppCompatActivity() {
             .putBoolean("led", switchLed.isChecked)
             .putBoolean("invert_lever", switchInvertLever.isChecked)
             .putBoolean("card_button", switchCardButton.isChecked)
-            .putBoolean("card_reader", switchCardReader.isChecked)
+            .putBoolean("phone_nfc", switchPhoneNfc.isChecked)
             .putBoolean("keep_screen_on", switchKeepScreenOn.isChecked)
             .putString("aime_code", editAimeCode.text.toString().trim())
             .apply()
+    }
+
+    private fun updateNfcReaderMode() {
+        val adapter = nfcAdapter
+        val shouldEnable = adapter != null && adapter.isEnabled && switchPhoneNfc.isChecked
+        if (shouldEnable) {
+            if (!nfcReaderEnabled) {
+                val ok = runCatching {
+                    adapter!!.enableReaderMode(this, nfcReaderCallback, PhoneNfcCardReader.READER_FLAGS, null)
+                    true
+                }.getOrDefault(false)
+                nfcReaderEnabled = ok
+            }
+        } else {
+            disableNfcReaderMode()
+        }
+    }
+
+    private fun disableNfcReaderMode() {
+        if (!nfcReaderEnabled) return
+        runCatching { nfcAdapter?.disableReaderMode(this) }
+        nfcReaderEnabled = false
+    }
+
+    private fun handlePhoneNfcResult(result: PhoneNfcCardReader.ScanResult) {
+        when (result) {
+            is PhoneNfcCardReader.ScanResult.AimeMifare -> {
+                lastSyncedReaderCode = result.accessCode20
+                editAimeCode.setText(result.accessCode20)
+                savePrefs()
+                val sent = bridgeService?.triggerNfcAimeScan(result.accessCode20, result.bcd10) == true
+                lastNfcUiNote = if (sent) {
+                    "已讀取 Aime 並刷卡: ${result.accessCode20}"
+                } else {
+                    "已讀取 Aime 卡號: ${result.accessCode20}（服務未啟動，已填入）"
+                }
+            }
+
+            is PhoneNfcCardReader.ScanResult.FeliCa -> {
+                val sent = bridgeService?.triggerNfcFeliCaScan(result.idm, result.pmm, result.systemCode) == true
+                val idmHex = AimeCardParser.formatHex(result.idm)
+                lastNfcUiNote = if (sent) {
+                    "已讀取 FeliCa 並刷卡: $idmHex"
+                } else {
+                    "已讀取 FeliCa: $idmHex（請先啟動橋接服務再感應）"
+                }
+            }
+
+            is PhoneNfcCardReader.ScanResult.UnsupportedMifareChip -> {
+                lastNfcUiNote = "此裝置 NFC 不支援 MIFARE Classic (UID=${result.uidHex})，請改用 FeliCa 卡或長按 COIN"
+            }
+
+            is PhoneNfcCardReader.ScanResult.UnreadableCard -> {
+                lastNfcUiNote = result.message
+            }
+        }
+        renderSnapshot(latestSnapshot)
     }
 
     private fun applyKeepScreenOn(enabled: Boolean) {

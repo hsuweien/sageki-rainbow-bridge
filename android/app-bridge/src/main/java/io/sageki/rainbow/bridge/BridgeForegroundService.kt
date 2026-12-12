@@ -108,7 +108,6 @@ class BridgeForegroundService : Service() {
                 val aimeCode = intent?.getStringExtra(EXTRA_AIME_CODE) ?: ""
                 val cardModeName = intent?.getStringExtra(EXTRA_CARD_BUTTON_MODE) ?: CardButtonMode.COIN.name
                 val cardMode = runCatching { CardButtonMode.valueOf(cardModeName) }.getOrDefault(CardButtonMode.COIN)
-                val cardReaderEnabled = intent?.getBooleanExtra(EXTRA_CARD_READER_ENABLED, true) ?: true
 
                 val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
@@ -133,7 +132,6 @@ class BridgeForegroundService : Service() {
                         invertLever = invert,
                         aimeAccessCode = aimeCode,
                         cardButtonMode = cardMode,
-                        cardReaderEnabled = cardReaderEnabled,
                     ),
                 )
                 return START_STICKY
@@ -162,6 +160,16 @@ class BridgeForegroundService : Service() {
 
     fun <T> withOntrollerOptionsIfActive(block: (OntrollerOptionsClient) -> T): T? =
         engine?.withOntrollerOptionsClient(block)
+
+    fun triggerNfcAimeScan(accessCode20: String, bcd10: ByteArray, durationMs: Long = 1500L): Boolean =
+        engine?.triggerNfcAimeScan(accessCode20, bcd10, durationMs) == true
+
+    fun triggerNfcFeliCaScan(
+        idm: ByteArray,
+        pmm: ByteArray,
+        systemCode: ByteArray = byteArrayOf(0x00, 0x03),
+        durationMs: Long = 1500L,
+    ): Boolean = engine?.triggerNfcFeliCaScan(idm, pmm, systemCode, durationMs) == true
 
     fun addSnapshotListener(listener: (BridgeSnapshot) -> Unit) {
         listeners.add(listener)
@@ -252,7 +260,6 @@ class BridgeForegroundService : Service() {
         const val EXTRA_INVERT_LEVER = "invert_lever"
         const val EXTRA_AIME_CODE = "aime_code"
         const val EXTRA_CARD_BUTTON_MODE = "card_button_mode"
-        const val EXTRA_CARD_READER_ENABLED = "card_reader_enabled"
 
         private const val CHANNEL_ID = "rainbow_bridge_channel"
         private const val NOTIFICATION_ID = 1001
