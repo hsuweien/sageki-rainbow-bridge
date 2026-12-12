@@ -65,6 +65,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchCardButton: SwitchCompat
     private lateinit var switchPhoneNfc: SwitchCompat
     private lateinit var txtNfcConflict: TextView
+    private lateinit var btnDismissNfcConflict: Button
     private lateinit var btnNfcSettings: Button
     private lateinit var switchKeepScreenOn: SwitchCompat
     private lateinit var editAimeCode: EditText
@@ -174,6 +175,7 @@ class MainActivity : AppCompatActivity() {
         switchCardButton = findViewById(R.id.switchCardButton)
         switchPhoneNfc = findViewById(R.id.switchPhoneNfc)
         txtNfcConflict = findViewById(R.id.txtNfcConflict)
+        btnDismissNfcConflict = findViewById(R.id.btnDismissNfcConflict)
         btnNfcSettings = findViewById(R.id.btnNfcSettings)
         switchKeepScreenOn = findViewById(R.id.switchKeepScreenOn)
         editAimeCode = findViewById(R.id.editAimeCode)
@@ -205,6 +207,9 @@ class MainActivity : AppCompatActivity() {
         refreshLocalIps()
         requestNotificationPermissionIfNeeded()
 
+        btnDismissNfcConflict.setOnClickListener {
+            dismissCurrentNfcConflicts()
+        }
         btnNfcSettings.setOnClickListener {
             openSystemNfcSettings()
         }
@@ -584,7 +589,7 @@ class MainActivity : AppCompatActivity() {
         renderSnapshot(latestSnapshot)
     }
 
-    private fun findConflictingNfcApps(): List<String> {
+    private fun findConflictingNfcApps(): List<Pair<String, String>> {
         val intent = Intent(NfcAdapter.ACTION_TECH_DISCOVERED)
         val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             packageManager.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
@@ -602,25 +607,42 @@ class MainActivity : AppCompatActivity() {
             .mapNotNull { info ->
                 val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
                 if (pkg in ignoredPackages) return@mapNotNull null
-                info.loadLabel(packageManager)?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: pkg
+                val label = info.loadLabel(packageManager)?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: pkg
+                pkg to label
             }
-            .distinct()
+            .distinctBy { it.first }
     }
 
     private fun refreshNfcGuidanceUi() {
         if (nfcAdapter == null || !switchPhoneNfc.isChecked) {
             txtNfcConflict.visibility = View.GONE
+            btnDismissNfcConflict.visibility = View.GONE
             btnNfcSettings.visibility = View.GONE
             return
         }
         btnNfcSettings.visibility = View.VISIBLE
-        val conflicts = findConflictingNfcApps()
-        if (conflicts.isEmpty()) {
+        val prefs = getSharedPreferences("rainbow_bridge_prefs", MODE_PRIVATE)
+        val dismissed = prefs.getStringSet(PREF_DISMISSED_NFC_CONFLICT_PKGS, emptySet()).orEmpty()
+        val unacknowledged = findConflictingNfcApps().filter { (pkg, _) -> pkg !in dismissed }
+        if (unacknowledged.isEmpty()) {
             txtNfcConflict.visibility = View.GONE
+            btnDismissNfcConflict.visibility = View.GONE
         } else {
-            txtNfcConflict.text = "⚠ 偵測到其他 NFC 讀卡 App（${conflicts.joinToString("、")}），背景刷卡可能跳出選擇窗。\n請點下方按鈕進入系統設定 →「透過 NFC 啟動」，將其關閉並只保留本 App 開啟。"
+            val labels = unacknowledged.joinToString("、") { it.second }
+            txtNfcConflict.text = "提示：偵測到其他 NFC 讀卡 App（$labels）。若背景刷卡跳出 App 選擇窗，請點下方「開啟系統 NFC 設定」→「透過 NFC 啟動」將其關閉；若已關閉請點「已關閉，不再提醒」。"
             txtNfcConflict.visibility = View.VISIBLE
+            btnDismissNfcConflict.visibility = View.VISIBLE
         }
+    }
+
+    private fun dismissCurrentNfcConflicts() {
+        val prefs = getSharedPreferences("rainbow_bridge_prefs", MODE_PRIVATE)
+        val updated = prefs.getStringSet(PREF_DISMISSED_NFC_CONFLICT_PKGS, emptySet()).orEmpty().toMutableSet()
+        for ((pkg, _) in findConflictingNfcApps()) {
+            updated.add(pkg)
+        }
+        prefs.edit().putStringSet(PREF_DISMISSED_NFC_CONFLICT_PKGS, updated).apply()
+        refreshNfcGuidanceUi()
     }
 
     private fun openSystemNfcSettings() {
@@ -709,5 +731,6 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val ACTION_USB_PERMISSION = "app.SaGEKI.RainbowBridge.USB_PERMISSION"
+        private const val PREF_DISMISSED_NFC_CONFLICT_PKGS = "dismissed_nfc_conflict_pkgs"
     }
 }
