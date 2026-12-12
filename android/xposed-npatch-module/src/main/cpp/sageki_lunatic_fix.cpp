@@ -1,6 +1,8 @@
 #include <android/log.h>
 #include <dlfcn.h>
+#include <elf.h>
 #include <jni.h>
+#include <link.h>
 #include <pthread.h>
 #include <unistd.h>
 
@@ -169,11 +171,161 @@ fn_CaptureSongSnapshot g_origCaptureSnapshot = nullptr;
 fn_VerifyReadyChart g_origVerifyReadyChart = nullptr;
 fn_ReadCollabRelaySong g_origReadCollabRelaySong = nullptr;
 
+struct Il2CppElf {
+    ElfW(Addr) load_bias = 0;
+    const ElfW(Sym)* symtab = nullptr;
+    const char* strtab = nullptr;
+    size_t strsz = 0;
+    const uint32_t* gnu_hash = nullptr;
+    const uint32_t* sysv_hash = nullptr;
+};
+
+bool endsWith(const char* str, const char* suffix) {
+    if (!str || !suffix) return false;
+    size_t slen = std::strlen(str);
+    size_t tlen = std::strlen(suffix);
+    return slen >= tlen && std::strcmp(str + (slen - tlen), suffix) == 0;
+}
+
+uint32_t gnuHash(const char* name) {
+    uint32_t h = 5381;
+    for (const auto* p = reinterpret_cast<const uint8_t*>(name); *p != 0; ++p) {
+        h = (h << 5) + h + *p;
+    }
+    return h;
+}
+
+uint32_t sysvHash(const char* name) {
+    uint32_t h = 0;
+    for (const auto* p = reinterpret_cast<const uint8_t*>(name); *p != 0; ++p) {
+        h = (h << 4) + *p;
+        uint32_t g = h & 0xF0000000u;
+        if (g != 0) h ^= (g >> 24);
+        h &= ~g;
+    }
+    return h;
+}
+
+int dlIterateIl2CppCallback(struct dl_phdr_info* info, size_t, void* data) {
+    if (!info || !info->dlpi_name || !info->dlpi_phdr) return 0;
+    if (std::strcmp(info->dlpi_name, "libil2cpp.so") != 0 && !endsWith(info->dlpi_name, "/libil2cpp.so")) {
+        return 0;
+    }
+
+    auto* out = reinterpret_cast<Il2CppElf*>(data);
+    ElfW(Addr) bias = info->dlpi_addr;
+    for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
+        const ElfW(Phdr)& phdr = info->dlpi_phdr[i];
+        if (phdr.p_type != PT_DYNAMIC) continue;
+
+        const auto* dyn = reinterpret_cast<const ElfW(Dyn)*>(bias + phdr.p_vaddr);
+        auto resolveDynPtr = [bias](ElfW(Addr) val) -> ElfW(Addr) {
+            return (val < bias) ? (bias + val) : val;
+        };
+
+        Il2CppElf candidate{};
+        candidate.load_bias = bias;
+        for (const ElfW(Dyn)* d = dyn; d->d_tag != DT_NULL; ++d) {
+            switch (d->d_tag) {
+                case DT_SYMTAB:
+                    candidate.symtab = reinterpret_cast<const ElfW(Sym)*>(resolveDynPtr(d->d_un.d_ptr));
+                    break;
+                case DT_STRTAB:
+                    candidate.strtab = reinterpret_cast<const char*>(resolveDynPtr(d->d_un.d_ptr));
+                    break;
+                case DT_STRSZ:
+                    candidate.strsz = static_cast<size_t>(d->d_un.d_val);
+                    break;
+                case DT_GNU_HASH:
+                    candidate.gnu_hash = reinterpret_cast<const uint32_t*>(resolveDynPtr(d->d_un.d_ptr));
+                    break;
+                case DT_HASH:
+                    candidate.sysv_hash = reinterpret_cast<const uint32_t*>(resolveDynPtr(d->d_un.d_ptr));
+                    break;
+                default:
+                    break;
+            }
+        }
+        if (candidate.symtab && candidate.strtab && candidate.strsz > 0 &&
+            (candidate.gnu_hash || candidate.sysv_hash)) {
+            *out = candidate;
+            LOGI("Located libil2cpp.so via dl_iterate_phdr: %s (bias=0x%llx)",
+                 info->dlpi_name, static_cast<unsigned long long>(bias));
+            return 1;
+        }
+    }
+    return 0;
+}
+
+bool findLoadedIl2CppElf(Il2CppElf& out) {
+    out = Il2CppElf{};
+    return dl_iterate_phdr(dlIterateIl2CppCallback, &out) != 0;
+}
+
+void* lookupElfSymbol(const Il2CppElf& elf, const char* name) {
+    if (!elf.symtab || !elf.strtab || !name) return nullptr;
+
+    if (elf.gnu_hash) {
+        uint32_t nbuckets = elf.gnu_hash[0];
+        uint32_t symoffset = elf.gnu_hash[1];
+        uint32_t bloomSize = elf.gnu_hash[2];
+        const uint32_t* buckets = elf.gnu_hash + 4 + bloomSize * 2;
+        const uint32_t* chains = buckets + nbuckets;
+
+        uint32_t h = gnuHash(name);
+        uint32_t idx = buckets[h % nbuckets];
+        if (idx >= symoffset) {
+            for (;; ++idx) {
+                uint32_t c = chains[idx - symoffset];
+                if (((c ^ h) & ~1u) == 0) {
+                    const ElfW(Sym)& sym = elf.symtab[idx];
+                    if (sym.st_shndx != SHN_UNDEF && sym.st_value != 0 && sym.st_name < elf.strsz) {
+                        if (std::strcmp(elf.strtab + sym.st_name, name) == 0) {
+                            return reinterpret_cast<void*>(elf.load_bias + sym.st_value);
+                        }
+                    }
+                }
+                if ((c & 1u) != 0) break;
+            }
+        }
+    }
+
+    if (elf.sysv_hash) {
+        uint32_t nbuckets = elf.sysv_hash[0];
+        uint32_t nchains = elf.sysv_hash[1];
+        const uint32_t* buckets = elf.sysv_hash + 2;
+        const uint32_t* chains = buckets + nbuckets;
+        uint32_t h = sysvHash(name);
+        for (uint32_t idx = buckets[h % nbuckets]; idx != 0 && idx < nchains; idx = chains[idx]) {
+            const ElfW(Sym)& sym = elf.symtab[idx];
+            if (sym.st_shndx != SHN_UNDEF && sym.st_value != 0 && sym.st_name < elf.strsz) {
+                if (std::strcmp(elf.strtab + sym.st_name, name) == 0) {
+                    return reinterpret_cast<void*>(elf.load_bias + sym.st_value);
+                }
+            }
+        }
+    }
+
+    return nullptr;
+}
+
 template <typename T>
 bool resolveSym(void* handle, const char* name, T& out) {
     void* p = dlsym(handle, name);
     if (!p) {
         LOGE("Missing symbol: %s", name);
+        return false;
+    }
+    out = reinterpret_cast<T>(p);
+    return true;
+}
+
+template <typename T>
+bool resolveIl2CppSym(const Il2CppElf& elf, const char* name, T& out) {
+    void* p = lookupElfSymbol(elf, name);
+    if (!p) {
+        LOGE("Missing symbol in libil2cpp.so: %s", name);
+        setStatusPhase(std::string("err:il2cpp_sym:") + name);
         return false;
     }
     out = reinterpret_cast<T>(p);
@@ -217,28 +369,28 @@ bool initShadowHookApi() {
     return true;
 }
 
-bool initIl2CppApi(void* handle) {
-    return resolveSym(handle, "il2cpp_domain_get", g_api.domain_get) &&
-           resolveSym(handle, "il2cpp_domain_get_assemblies", g_api.domain_get_assemblies) &&
-           resolveSym(handle, "il2cpp_assembly_get_image", g_api.assembly_get_image) &&
-           resolveSym(handle, "il2cpp_image_get_name", g_api.image_get_name) &&
-           resolveSym(handle, "il2cpp_thread_attach", g_api.thread_attach) &&
-           resolveSym(handle, "il2cpp_thread_detach", g_api.thread_detach) &&
-           resolveSym(handle, "il2cpp_class_from_name", g_api.class_from_name) &&
-           resolveSym(handle, "il2cpp_class_get_parent", g_api.class_get_parent) &&
-           resolveSym(handle, "il2cpp_class_get_methods", g_api.class_get_methods) &&
-           resolveSym(handle, "il2cpp_class_get_method_from_name", g_api.class_get_method_from_name) &&
-           resolveSym(handle, "il2cpp_class_get_field_from_name", g_api.class_get_field_from_name) &&
-           resolveSym(handle, "il2cpp_class_get_property_from_name", g_api.class_get_property_from_name) &&
-           resolveSym(handle, "il2cpp_property_get_get_method", g_api.property_get_get_method) &&
-           resolveSym(handle, "il2cpp_method_get_name", g_api.method_get_name) &&
-           resolveSym(handle, "il2cpp_method_get_param_count", g_api.method_get_param_count) &&
-           resolveSym(handle, "il2cpp_method_is_instance", g_api.method_is_instance) &&
-           resolveSym(handle, "il2cpp_field_get_offset", g_api.field_get_offset) &&
-           resolveSym(handle, "il2cpp_array_length", g_api.array_length) &&
-           resolveSym(handle, "il2cpp_array_object_header_size", g_api.array_object_header_size) &&
-           resolveSym(handle, "il2cpp_object_unbox", g_api.object_unbox) &&
-           resolveSym(handle, "il2cpp_runtime_invoke", g_api.runtime_invoke);
+bool initIl2CppApi(const Il2CppElf& elf) {
+    return resolveIl2CppSym(elf, "il2cpp_domain_get", g_api.domain_get) &&
+           resolveIl2CppSym(elf, "il2cpp_domain_get_assemblies", g_api.domain_get_assemblies) &&
+           resolveIl2CppSym(elf, "il2cpp_assembly_get_image", g_api.assembly_get_image) &&
+           resolveIl2CppSym(elf, "il2cpp_image_get_name", g_api.image_get_name) &&
+           resolveIl2CppSym(elf, "il2cpp_thread_attach", g_api.thread_attach) &&
+           resolveIl2CppSym(elf, "il2cpp_thread_detach", g_api.thread_detach) &&
+           resolveIl2CppSym(elf, "il2cpp_class_from_name", g_api.class_from_name) &&
+           resolveIl2CppSym(elf, "il2cpp_class_get_parent", g_api.class_get_parent) &&
+           resolveIl2CppSym(elf, "il2cpp_class_get_methods", g_api.class_get_methods) &&
+           resolveIl2CppSym(elf, "il2cpp_class_get_method_from_name", g_api.class_get_method_from_name) &&
+           resolveIl2CppSym(elf, "il2cpp_class_get_field_from_name", g_api.class_get_field_from_name) &&
+           resolveIl2CppSym(elf, "il2cpp_class_get_property_from_name", g_api.class_get_property_from_name) &&
+           resolveIl2CppSym(elf, "il2cpp_property_get_get_method", g_api.property_get_get_method) &&
+           resolveIl2CppSym(elf, "il2cpp_method_get_name", g_api.method_get_name) &&
+           resolveIl2CppSym(elf, "il2cpp_method_get_param_count", g_api.method_get_param_count) &&
+           resolveIl2CppSym(elf, "il2cpp_method_is_instance", g_api.method_is_instance) &&
+           resolveIl2CppSym(elf, "il2cpp_field_get_offset", g_api.field_get_offset) &&
+           resolveIl2CppSym(elf, "il2cpp_array_length", g_api.array_length) &&
+           resolveIl2CppSym(elf, "il2cpp_array_object_header_size", g_api.array_object_header_size) &&
+           resolveIl2CppSym(elf, "il2cpp_object_unbox", g_api.object_unbox) &&
+           resolveIl2CppSym(elf, "il2cpp_runtime_invoke", g_api.runtime_invoke);
 }
 
 bool imageNameMatches(const char* actual, const char* baseName) {
@@ -534,20 +686,22 @@ void* installerThread(void*) {
     }
 
     setStatusPhase("wait_il2cpp");
-    void* il2cppHandle = nullptr;
+    Il2CppElf il2cppElf{};
+    bool foundElf = false;
     for (int i = 0; i < 240; ++i) {
-        il2cppHandle = dlopen("libil2cpp.so", RTLD_NOLOAD);
-        if (il2cppHandle) break;
+        if (findLoadedIl2CppElf(il2cppElf)) {
+            foundElf = true;
+            break;
+        }
         usleep(250000);
     }
-    if (!il2cppHandle) {
-        LOGE("Timed out waiting for libil2cpp.so");
+    if (!foundElf) {
+        LOGE("Timed out waiting for libil2cpp.so via dl_iterate_phdr");
         setStatusPhase("err:timeout_libil2cpp");
         return nullptr;
     }
 
-    if (!initIl2CppApi(il2cppHandle)) {
-        setStatusPhase("err:il2cpp_dlsym");
+    if (!initIl2CppApi(il2cppElf)) {
         return nullptr;
     }
 

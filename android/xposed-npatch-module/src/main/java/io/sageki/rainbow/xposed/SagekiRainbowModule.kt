@@ -132,7 +132,11 @@ class SagekiRainbowModule : XposedModule() {
                 hook(m).intercept { chain ->
                     if (chain.thisObject === hostActivity) {
                         activityResumed = false
-                        disablePhoneNfc(chain.thisObject as Activity)
+                        val act = chain.thisObject as Activity
+                        disablePhoneNfc(act)
+                        if (activeConfig.lunaticFixEnabled) {
+                            LunaticFixNative.reportStatusToProvider(act)
+                        }
                     }
                     chain.proceed()
                 }
