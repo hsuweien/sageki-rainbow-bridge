@@ -25,6 +25,7 @@ import io.sageki.rainbow.core.MagekiConfig
 import io.sageki.rainbow.core.MagekiMode
 import io.sageki.rainbow.core.MagekiProtocol
 import io.sageki.rainbow.core.RainbowBridgeEngine
+import io.sageki.rainbow.core.RainbowManagerProtocol
 import java.util.concurrent.CopyOnWriteArraySet
 
 class BridgeForegroundService : Service() {
@@ -94,7 +95,7 @@ class BridgeForegroundService : Service() {
             else -> {
                 val modeName = intent?.getStringExtra(EXTRA_MODE) ?: MagekiMode.TCP.name
                 val mode = runCatching { MagekiMode.valueOf(modeName) }.getOrDefault(MagekiMode.TCP)
-                val host = intent?.getStringExtra(EXTRA_HOST)?.takeIf { it.isNotBlank() } ?: "0.0.0.0"
+                val host = intent?.getStringExtra(EXTRA_HOST)?.takeIf { it.isNotBlank() } ?: "127.0.0.1"
                 val port = intent?.getIntExtra(EXTRA_PORT, MagekiProtocol.DEFAULT_PORT)
                     ?: MagekiProtocol.DEFAULT_PORT
                 val led = intent?.getBooleanExtra(EXTRA_LED_ENABLED, true) ?: true
@@ -103,12 +104,16 @@ class BridgeForegroundService : Service() {
                 val cardModeName = intent?.getStringExtra(EXTRA_CARD_BUTTON_MODE) ?: CardButtonMode.COIN.name
                 val cardMode = runCatching { CardButtonMode.valueOf(cardModeName) }.getOrDefault(CardButtonMode.COIN)
 
-                val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
                 } else {
                     0
                 }
-                ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(latestSnapshot), fgsType)
+                try {
+                    ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(latestSnapshot), fgsType)
+                } catch (t: Throwable) {
+                    latestSnapshot = latestSnapshot.copy(lastError = "前景通知受限：${t.message ?: t.javaClass.simpleName}")
+                }
                 synchronized(notifLock) {
                     lastNotifRunning = latestSnapshot.running
                     lastNotifUsb = latestSnapshot.usbConnected
@@ -140,6 +145,12 @@ class BridgeForegroundService : Service() {
     }
 
     fun currentSnapshot(): BridgeSnapshot = latestSnapshot
+
+    fun readRainbowConfigIfActive(): RainbowManagerProtocol.RainbowManagerConfig? =
+        engine?.readRainbowConfig()
+
+    fun writeRainbowConfigIfActive(config: RainbowManagerProtocol.RainbowManagerConfig): Boolean =
+        engine?.writeRainbowConfig(config) == true
 
     fun addSnapshotListener(listener: (BridgeSnapshot) -> Unit) {
         listeners.add(listener)

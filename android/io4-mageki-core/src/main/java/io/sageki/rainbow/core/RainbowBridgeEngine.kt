@@ -280,6 +280,18 @@ class RainbowBridgeEngine(
         updateSnapshot { it.copy(usbConnected = false, deviceName = "", lastError = reason) }
     }
 
+    fun readRainbowConfig(): RainbowManagerProtocol.RainbowManagerConfig? {
+        val transport = usbTransport ?: return null
+        val raw = transport.readFeatureReport()
+        return RainbowManagerProtocol.parseFeatureReport(raw)
+    }
+
+    fun writeRainbowConfig(config: RainbowManagerProtocol.RainbowManagerConfig): Boolean {
+        val transport = usbTransport ?: return false
+        transport.writeFeatureReport(RainbowManagerProtocol.encodeFeaturePacket(config))
+        return true
+    }
+
     fun triggerManualAimeScan(durationMs: Long = 1000L): Boolean {
         if (!running.get() || aimeBcd == null) return false
         val targetUntil = System.currentTimeMillis() + durationMs

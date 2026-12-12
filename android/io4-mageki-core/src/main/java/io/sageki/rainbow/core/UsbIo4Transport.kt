@@ -183,6 +183,49 @@ class UsbIo4Transport(
         }
     }
 
+    fun readFeatureReport(reportId: Int = RainbowManagerProtocol.FEATURE_REPORT_ID): ByteArray {
+        if (!open.get()) throw IOException("USB transport is closed")
+        val buf = ByteArray(RainbowManagerProtocol.PACKET_SIZE)
+        val n = synchronized(submissionLock) {
+            if (!open.get()) throw IOException("USB transport is closed")
+            connection.controlTransfer(
+                0xA1,
+                0x01,
+                0x0300 or (reportId and 0xFF),
+                hidInterface.id,
+                buf,
+                buf.size,
+                500,
+            )
+        }
+        if (n < 44) {
+            throw IOException("HID GET_FEATURE($reportId) failed (len=$n)")
+        }
+        return buf.copyOf(n)
+    }
+
+    fun writeFeatureReport(
+        packet: ByteArray,
+        reportId: Int = RainbowManagerProtocol.FEATURE_REPORT_ID,
+    ) {
+        if (!open.get()) throw IOException("USB transport is closed")
+        val sent = synchronized(submissionLock) {
+            if (!open.get()) throw IOException("USB transport is closed")
+            connection.controlTransfer(
+                0x21,
+                0x09,
+                0x0300 or (reportId and 0xFF),
+                hidInterface.id,
+                packet,
+                packet.size,
+                500,
+            )
+        }
+        if (sent < 0) {
+            throw IOException("HID SET_FEATURE($reportId) failed (rc=$sent)")
+        }
+    }
+
     override fun close() {
         if (!open.compareAndSet(true, false)) return
         pendingOutput?.completion?.cancel(true)
@@ -219,6 +262,120 @@ class UsbIo4Transport(
             usbManager.deviceList.values.filter {
                 it.vendorId == RainbowIo4Protocol.VID && it.productId == RainbowIo4Protocol.PID
             }
+
+        fun findAnyRainbowVendorDevices(usbManager: UsbManager): List<UsbDevice> =
+            usbManager.deviceList.values
+                .filter { it.vendorId == RainbowIo4Protocol.VID }
+                .sortedByDescending { it.productId == RainbowIo4Protocol.PID }
+
+        private fun candidateHidInterfaces(device: UsbDevice): List<UsbInterface> {
+            val allHid = ArrayList<UsbInterface>()
+            for (i in 0 until device.interfaceCount) {
+                val intf = device.getInterface(i)
+                if (intf.interfaceClass == UsbConstants.USB_CLASS_HID) {
+                    allHid.add(intf)
+                }
+            }
+            return allHid.sortedWith(
+                compareBy<UsbInterface>(
+                    { it.interfaceProtocol == HID_PROTOCOL_KEYBOARD },
+                    { findIntEndpoint(it, UsbConstants.USB_DIR_IN) == null },
+                ),
+            )
+        }
+
+        fun readRainbowConfigDirect(usbManager: UsbManager, device: UsbDevice): RainbowManagerProtocol.RainbowManagerConfig {
+            if (!usbManager.hasPermission(device)) {
+                throw SecurityException("Missing USB permission for ${device.deviceName}")
+            }
+            val candidates = candidateHidInterfaces(device)
+            if (candidates.isEmpty()) {
+                throw IOException("No HID interface found on ${device.deviceName}")
+            }
+            val conn = usbManager.openDevice(device)
+                ?: throw IOException("UsbManager.openDevice returned null")
+            try {
+                var lastErr: String? = null
+                for (intf in candidates) {
+                    if (!conn.claimInterface(intf, true)) {
+                        lastErr = "claimInterface(${intf.id}) failed"
+                        continue
+                    }
+                    try {
+                        val buf = ByteArray(RainbowManagerProtocol.PACKET_SIZE)
+                        val n = conn.controlTransfer(
+                            0xA1,
+                            0x01,
+                            0x0300 or RainbowManagerProtocol.FEATURE_REPORT_ID,
+                            intf.id,
+                            buf,
+                            buf.size,
+                            500,
+                        )
+                        if (n >= 44) {
+                            val parsed = RainbowManagerProtocol.parseFeatureReport(buf, n)
+                            if (parsed != null) return parsed
+                        }
+                        lastErr = "GET_FEATURE(2) on if#${intf.id} returned $n"
+                    } finally {
+                        try {
+                            conn.releaseInterface(intf)
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
+                throw IOException(lastErr ?: "Failed to read Rainbow Feature Report 2")
+            } finally {
+                conn.close()
+            }
+        }
+
+        fun writeRainbowConfigDirect(
+            usbManager: UsbManager,
+            device: UsbDevice,
+            config: RainbowManagerProtocol.RainbowManagerConfig,
+        ) {
+            if (!usbManager.hasPermission(device)) {
+                throw SecurityException("Missing USB permission for ${device.deviceName}")
+            }
+            val candidates = candidateHidInterfaces(device)
+            if (candidates.isEmpty()) {
+                throw IOException("No HID interface found on ${device.deviceName}")
+            }
+            val packet = RainbowManagerProtocol.encodeFeaturePacket(config)
+            val conn = usbManager.openDevice(device)
+                ?: throw IOException("UsbManager.openDevice returned null")
+            try {
+                var lastErr: String? = null
+                for (intf in candidates) {
+                    if (!conn.claimInterface(intf, true)) {
+                        lastErr = "claimInterface(${intf.id}) failed"
+                        continue
+                    }
+                    try {
+                        val sent = conn.controlTransfer(
+                            0x21,
+                            0x09,
+                            0x0300 or RainbowManagerProtocol.FEATURE_REPORT_ID,
+                            intf.id,
+                            packet,
+                            packet.size,
+                            500,
+                        )
+                        if (sent >= 0) return
+                        lastErr = "SET_FEATURE(2) on if#${intf.id} returned $sent"
+                    } finally {
+                        try {
+                            conn.releaseInterface(intf)
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
+                throw IOException(lastErr ?: "Failed to write Rainbow Feature Report 2")
+            } finally {
+                conn.close()
+            }
+        }
 
         fun selectIo4Interface(device: UsbDevice): UsbInterface? {
             var fallback: UsbInterface? = null

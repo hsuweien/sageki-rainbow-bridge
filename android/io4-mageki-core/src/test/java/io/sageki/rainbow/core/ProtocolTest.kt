@@ -149,4 +149,45 @@ class ProtocolTest {
         assertEquals(1, d2.frames.size)
         assertEquals(112.toShort(), d2.lastSentLever)
     }
+
+    @Test
+    fun rainbowManagerFeatureReportRoundTrip() {
+        val colors = List(RainbowManagerProtocol.COLOR_ZONE_COUNT) { idx ->
+            RainbowManagerProtocol.RgbColor((idx * 17) and 0xFF, (idx * 31) and 0xFF, (255 - idx * 20) and 0xFF)
+        }
+        val cfg = RainbowManagerProtocol.RainbowManagerConfig(
+            deviceMode = RainbowManagerProtocol.MODE_IO4,
+            liveEncoder = 0,
+            leftValue = 0x1234,
+            rightValue = 0x5678,
+            sideLedLeftMode = RainbowManagerProtocol.STRIP_MODE_RAINBOW,
+            sideLedRightMode = RainbowManagerProtocol.STRIP_MODE_PLAIN,
+            centerLedMode = RainbowManagerProtocol.STRIP_MODE_OFF,
+            buttonLedMode = RainbowManagerProtocol.BTN_LED_ALWAYS_ON,
+            colors = colors,
+        )
+
+        val packet = RainbowManagerProtocol.encodeFeaturePacket(cfg)
+        assertEquals(64, packet.size)
+        assertEquals(2.toByte(), packet[0])
+
+        val parsedWithId = RainbowManagerProtocol.parseFeatureReport(packet)!!
+        assertEquals(cfg, parsedWithId)
+
+        val payloadOnly = RainbowManagerProtocol.encodeFeaturePayload(cfg)
+        assertEquals(63, payloadOnly.size)
+        // Simulate encoder bytes [1..2] coming back from device
+        payloadOnly[1] = 0x80.toByte()
+        payloadOnly[2] = 0x12.toByte()
+        val parsedPayload = RainbowManagerProtocol.parseFeatureReport(payloadOnly)!!
+        assertEquals(0x8012, parsedPayload.liveEncoder)
+        assertEquals(0x1234, parsedPayload.leftValue)
+        assertEquals(0x5678, parsedPayload.rightValue)
+        assertEquals(colors, parsedPayload.colors)
+
+        assertEquals(false, RainbowManagerProtocol.isCalibrationValid(1000, 1400))
+        assertEquals(true, RainbowManagerProtocol.isCalibrationValid(1000, 1401))
+        assertEquals("#ff0a00", RainbowManagerProtocol.RgbColor(255, 10, 0).toHex())
+        assertEquals(RainbowManagerProtocol.RgbColor(255, 17, 34), RainbowManagerProtocol.RgbColor.fromHex("#F12"))
+    }
 }

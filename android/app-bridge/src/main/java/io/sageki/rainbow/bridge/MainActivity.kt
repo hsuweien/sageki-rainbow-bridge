@@ -40,6 +40,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var radioTcp: RadioButton
     private lateinit var radioUdp: RadioButton
+    private lateinit var editHost: EditText
     private lateinit var editPort: EditText
     private lateinit var switchLed: SwitchCompat
     private lateinit var switchInvertLever: SwitchCompat
@@ -111,6 +112,7 @@ class MainActivity : AppCompatActivity() {
 
         radioTcp = findViewById(R.id.radioTcp)
         radioUdp = findViewById(R.id.radioUdp)
+        editHost = findViewById(R.id.editHost)
         editPort = findViewById(R.id.editPort)
         switchLed = findViewById(R.id.switchLed)
         switchInvertLever = findViewById(R.id.switchInvertLever)
@@ -144,6 +146,9 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnRequestUsb).setOnClickListener {
             requestRainbowUsbPermission()
+        }
+        findViewById<Button>(R.id.btnOpenManager).setOnClickListener {
+            startActivity(Intent(this, RainbowManagerActivity::class.java))
         }
         findViewById<Button>(R.id.btnScanCard).setOnClickListener {
             val code = editAimeCode.text.toString().trim()
@@ -195,7 +200,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun startBridgeService() {
         val mode = if (radioUdp.isChecked) MagekiMode.UDP else MagekiMode.TCP
-        val host = if (mode == MagekiMode.UDP) "127.0.0.1" else "0.0.0.0"
+        val host = editHost.text.toString().trim().ifEmpty { "127.0.0.1" }
         val port = editPort.text.toString().toIntOrNull()?.coerceIn(1, 65535)
             ?: MagekiProtocol.DEFAULT_PORT
 
@@ -226,7 +231,19 @@ class MainActivity : AppCompatActivity() {
         val usbManager = getSystemService(UsbManager::class.java)
         val devices = UsbIo4Transport.findRainbowDevices(usbManager)
         if (devices.isEmpty()) {
-            txtStatus.text = "狀態：未偵測到 Rainbow IO4 (VID 0x0CA3, PID 0x0021)\n請確認手台已切換為 IO4 模式並接上 OTG。"
+            val anyRainbow = UsbIo4Transport.findAnyRainbowVendorDevices(usbManager)
+            if (anyRainbow.isNotEmpty()) {
+                val dev = anyRainbow.first()
+                txtStatus.text = "狀態：偵測到非 IO4 模式之 Rainbow 裝置 (PID=0x${dev.productId.toString(16)})\n請點下方「Rainbow Manager 手台配置中心」切換為 IO4 模式。"
+                if (!usbManager.hasPermission(dev)) {
+                    val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+                    val permIntent = Intent(ACTION_USB_PERMISSION).setPackage(packageName)
+                    val pi = PendingIntent.getBroadcast(this, 0, permIntent, flags)
+                    usbManager.requestPermission(dev, pi)
+                }
+            } else {
+                txtStatus.text = "狀態：未偵測到 Rainbow IO4 (VID 0x0CA3, PID 0x0021)\n請確認手台已接上 OTG。"
+            }
             return
         }
         val dev: UsbDevice = devices.first()
@@ -262,7 +279,8 @@ class MainActivity : AppCompatActivity() {
 
         val st = snap.lastState
         if (st != null) {
-            progressLever.progress = (st.lever.toInt() + 32768).coerceIn(0, 65535)
+            val displayLever = MagekiProtocol.effectiveLever(st.lever, switchInvertLever.isChecked)
+            progressLever.progress = (displayLever.toInt() + 32768).coerceIn(0, 65535)
             val btns = MagekiProtocol.toButtonFlags(st)
             val names = arrayOf("L1", "L2", "L3", "LS", "LM", "R1", "R2", "R3", "RS", "RM")
             val activeBtns = names.indices.filter { btns[it] }.joinToString(" ") { names[it] }
@@ -277,7 +295,7 @@ class MainActivity : AppCompatActivity() {
                 val bl = if (snap.lastLedChannels[b * 3 + 2].toInt() != 0) "B" else "."
                 "$r$g$bl"
             }
-            txtTelemetry.text = "Lever=${st.lever} (raw=0x${st.rawLever.toString(16)})\n" +
+            txtTelemetry.text = "Lever=$displayLever (raw=0x${st.rawLever.toString(16)})\n" +
                 "Btns=[$activeBtns] Ops=[$ops]\nLED=[$ledMask]"
         }
     }
@@ -287,6 +305,7 @@ class MainActivity : AppCompatActivity() {
         val isUdp = prefs.getString("mode", "TCP") == "UDP"
         radioUdp.isChecked = isUdp
         radioTcp.isChecked = !isUdp
+        editHost.setText(prefs.getString("host", "127.0.0.1"))
         editPort.setText(prefs.getInt("port", MagekiProtocol.DEFAULT_PORT).toString())
         switchLed.isChecked = prefs.getBoolean("led", true)
         switchInvertLever.isChecked = prefs.getBoolean("invert_lever", false)
@@ -300,6 +319,7 @@ class MainActivity : AppCompatActivity() {
     private fun savePrefs() {
         getSharedPreferences("rainbow_bridge_prefs", MODE_PRIVATE).edit()
             .putString("mode", if (radioUdp.isChecked) "UDP" else "TCP")
+            .putString("host", editHost.text.toString().trim().ifEmpty { "127.0.0.1" })
             .putInt("port", editPort.text.toString().toIntOrNull() ?: MagekiProtocol.DEFAULT_PORT)
             .putBoolean("led", switchLed.isChecked)
             .putBoolean("invert_lever", switchInvertLever.isChecked)
@@ -329,7 +349,8 @@ class MainActivity : AppCompatActivity() {
         }.getOrDefault(emptyList())
 
         txtLocalIps.text = buildString {
-            append("127.0.0.1（本機 SaGEKI 推薦）")
+            append("127.0.0.1（本機 SaGEKI 推薦）\n")
+            append("0.0.0.0（監聽所有介面）")
             for (ip in ips) {
                 append('\n').append(ip)
             }
