@@ -110,6 +110,9 @@ class RainbowBridgeEngine(
     @Volatile
     private var snapshot = BridgeSnapshot()
 
+    @Volatile
+    private var lastTelemetryEmitMs = 0L
+
     private val ledLock = ReentrantLock()
     private val ledCondition = ledLock.newCondition()
 
@@ -236,7 +239,9 @@ class RainbowBridgeEngine(
                         magekiTransport?.sendFrames(diff.frames)
                     }
                     handleCardButtonState(state.opButtons)
-                    if (diff.frames.isNotEmpty() || (total % 30L == 0L)) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastTelemetryEmitMs >= 50L) {
+                        lastTelemetryEmitMs = now
                         updateSnapshot {
                             it.copy(
                                 lastState = state,

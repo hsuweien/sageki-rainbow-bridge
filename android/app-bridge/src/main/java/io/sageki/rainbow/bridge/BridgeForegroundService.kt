@@ -38,6 +38,10 @@ class BridgeForegroundService : Service() {
 
     private var engine: RainbowBridgeEngine? = null
     private var receiverRegistered = false
+    private val notifLock = Any()
+    private var lastNotifRunning: Boolean? = null
+    private var lastNotifUsb: Boolean? = null
+    private var lastNotifMageki: Boolean? = null
 
     @Volatile
     private var latestSnapshot = BridgeSnapshot()
@@ -105,6 +109,11 @@ class BridgeForegroundService : Service() {
                     0
                 }
                 ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(latestSnapshot), fgsType)
+                synchronized(notifLock) {
+                    lastNotifRunning = latestSnapshot.running
+                    lastNotifUsb = latestSnapshot.usbConnected
+                    lastNotifMageki = latestSnapshot.magekiConnected
+                }
                 restartEngine(
                     BridgeOptions(
                         mageki = MagekiConfig(mode, host, port),
@@ -146,8 +155,7 @@ class BridgeForegroundService : Service() {
         val usbManager = getSystemService(UsbManager::class.java)
         val created = RainbowBridgeEngine(usbManager, options) { snap ->
             latestSnapshot = snap
-            val nm = getSystemService(NotificationManager::class.java)
-            nm.notify(NOTIFICATION_ID, buildNotification(snap))
+            updateNotificationIfChanged(snap)
             for (listener in listeners) {
                 listener(snap)
             }
@@ -162,6 +170,23 @@ class BridgeForegroundService : Service() {
         latestSnapshot = latestSnapshot.copy(running = false, usbConnected = false, magekiConnected = false)
         for (listener in listeners) {
             listener(latestSnapshot)
+        }
+    }
+
+    private fun updateNotificationIfChanged(snap: BridgeSnapshot) {
+        val changed = synchronized(notifLock) {
+            val prevDifferent = lastNotifRunning != snap.running ||
+                lastNotifUsb != snap.usbConnected ||
+                lastNotifMageki != snap.magekiConnected
+            if (prevDifferent) {
+                lastNotifRunning = snap.running
+                lastNotifUsb = snap.usbConnected
+                lastNotifMageki = snap.magekiConnected
+            }
+            prevDifferent
+        }
+        if (changed) {
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(snap))
         }
     }
 

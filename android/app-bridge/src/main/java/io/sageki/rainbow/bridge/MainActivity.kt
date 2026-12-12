@@ -14,21 +14,27 @@ import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ProgressBar
 import android.widget.RadioButton
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import io.sageki.rainbow.core.BridgeSnapshot
 import io.sageki.rainbow.core.CardButtonMode
 import io.sageki.rainbow.core.MagekiMode
 import io.sageki.rainbow.core.MagekiProtocol
-import io.sageki.rainbow.core.RainbowIo4Protocol
 import io.sageki.rainbow.core.UsbIo4Transport
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
@@ -39,7 +45,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchLed: SwitchCompat
     private lateinit var switchInvertLever: SwitchCompat
     private lateinit var switchCardButton: SwitchCompat
+    private lateinit var switchKeepScreenOn: SwitchCompat
     private lateinit var editAimeCode: EditText
+    private lateinit var txtLocalIps: TextView
     private lateinit var txtStatus: TextView
     private lateinit var progressLever: ProgressBar
     private lateinit var txtTelemetry: TextView
@@ -87,6 +95,21 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        val rootScroll = findViewById<ScrollView>(R.id.rootScroll)
+        val basePad = (16f * resources.displayMetrics.density).roundToInt()
+        ViewCompat.setOnApplyWindowInsetsListener(rootScroll) { view, windowInsets ->
+            val insets = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
+            view.setPadding(
+                insets.left + basePad,
+                insets.top + basePad,
+                insets.right + basePad,
+                insets.bottom + basePad,
+            )
+            windowInsets
+        }
+
         radioTcp = findViewById(R.id.radioTcp)
         radioUdp = findViewById(R.id.radioUdp)
         editHost = findViewById(R.id.editHost)
@@ -94,13 +117,29 @@ class MainActivity : AppCompatActivity() {
         switchLed = findViewById(R.id.switchLed)
         switchInvertLever = findViewById(R.id.switchInvertLever)
         switchCardButton = findViewById(R.id.switchCardButton)
+        switchKeepScreenOn = findViewById(R.id.switchKeepScreenOn)
         editAimeCode = findViewById(R.id.editAimeCode)
+        txtLocalIps = findViewById(R.id.txtLocalIps)
         txtStatus = findViewById(R.id.txtStatus)
         progressLever = findViewById(R.id.progressLever)
         txtTelemetry = findViewById(R.id.txtTelemetry)
 
         loadPrefs()
+        refreshLocalIps()
         requestNotificationPermissionIfNeeded()
+
+        findViewById<Button>(R.id.btnPresetLocal).setOnClickListener {
+            editHost.setText("127.0.0.1")
+        }
+        findViewById<Button>(R.id.btnPresetLan).setOnClickListener {
+            editHost.setText("0.0.0.0")
+            refreshLocalIps()
+        }
+        txtLocalIps.setOnClickListener { refreshLocalIps() }
+        switchKeepScreenOn.setOnCheckedChangeListener { _, isChecked ->
+            applyKeepScreenOn(isChecked)
+            savePrefs()
+        }
 
         ContextCompat.registerReceiver(
             this,
@@ -136,6 +175,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        refreshLocalIps()
         bindService(
             Intent(this, BridgeForegroundService::class.java),
             serviceConnection,
@@ -234,9 +274,9 @@ class MainActivity : AppCompatActivity() {
             val names = arrayOf("L1", "L2", "L3", "LS", "LM", "R1", "R2", "R3", "RS", "RM")
             val activeBtns = names.indices.filter { btns[it] }.joinToString(" ") { names[it] }
             val ops = buildList {
-                if ((st.opButtons and RainbowIo4Protocol.OP_TEST) != 0) add("TEST")
-                if ((st.opButtons and RainbowIo4Protocol.OP_SERVICE) != 0) add("SVC")
-                if ((st.opButtons and RainbowIo4Protocol.OP_COIN) != 0) add("COIN")
+                if ((st.opButtons and io.sageki.rainbow.core.RainbowIo4Protocol.OP_TEST) != 0) add("TEST")
+                if ((st.opButtons and io.sageki.rainbow.core.RainbowIo4Protocol.OP_SERVICE) != 0) add("SVC")
+                if ((st.opButtons and io.sageki.rainbow.core.RainbowIo4Protocol.OP_COIN) != 0) add("COIN")
             }.joinToString(" ")
             val ledMask = (0 until 6).joinToString(" ") { b ->
                 val r = if (snap.lastLedChannels[b * 3].toInt() != 0) "R" else "."
@@ -259,6 +299,9 @@ class MainActivity : AppCompatActivity() {
         switchLed.isChecked = prefs.getBoolean("led", true)
         switchInvertLever.isChecked = prefs.getBoolean("invert_lever", false)
         switchCardButton.isChecked = prefs.getBoolean("card_button", true)
+        val keepScreen = prefs.getBoolean("keep_screen_on", false)
+        switchKeepScreenOn.isChecked = keepScreen
+        applyKeepScreenOn(keepScreen)
         editAimeCode.setText(prefs.getString("aime_code", ""))
     }
 
@@ -270,8 +313,35 @@ class MainActivity : AppCompatActivity() {
             .putBoolean("led", switchLed.isChecked)
             .putBoolean("invert_lever", switchInvertLever.isChecked)
             .putBoolean("card_button", switchCardButton.isChecked)
+            .putBoolean("keep_screen_on", switchKeepScreenOn.isChecked)
             .putString("aime_code", editAimeCode.text.toString().trim())
             .apply()
+    }
+
+    private fun applyKeepScreenOn(enabled: Boolean) {
+        if (enabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    private fun refreshLocalIps() {
+        val ips = runCatching {
+            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                .filter { it.isUp && !it.isLoopback }
+                .flatMap { it.inetAddresses.toList() }
+                .filterIsInstance<Inet4Address>()
+                .filter { !it.isLoopbackAddress && !it.isLinkLocalAddress }
+                .mapNotNull { it.hostAddress }
+                .distinct()
+        }.getOrDefault(emptyList())
+
+        txtLocalIps.text = if (ips.isEmpty()) {
+            "本機 / 熱點 IP（點此重新整理）：未偵測到區網 IP"
+        } else {
+            "本機 / 熱點 IP（點此重新整理）：${ips.joinToString(", ")}"
+        }
     }
 
     private fun requestNotificationPermissionIfNeeded() {

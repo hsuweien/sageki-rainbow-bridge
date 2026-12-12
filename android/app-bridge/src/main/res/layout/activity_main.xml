@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootScroll"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:clipToPadding="false"
+    android:fillViewport="true"
     android:padding="16dp">
 
     <LinearLayout
@@ -12,102 +15,171 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Rainbow-ONGEKI-2 → SaGEKI (Mageki Loopback)"
-            android:textSize="18sp"
+            android:text="SaGEKI Rainbow Bridge"
+            android:textSize="22sp"
             android:textStyle="bold" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="SaGEKI 設定請選擇 Mageki TCP (或 UDP)、Host 127.0.0.1、Port 4354。"
+            android:layout_marginTop="2dp"
+            android:alpha="0.8"
+            android:text="Rainbow-ONGEKI-2 (IO4) → SaGEKI Mageki"
             android:textSize="13sp" />
 
-        <RadioGroup
-            android:id="@+id/radioMode"
+        <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:orientation="horizontal">
-
-            <RadioButton
-                android:id="@+id/radioTcp"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:checked="true"
-                android:text="TCP (推薦)" />
-
-            <RadioButton
-                android:id="@+id/radioUdp"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="24dp"
-                android:text="UDP" />
-        </RadioGroup>
+            android:layout_marginTop="2dp"
+            android:alpha="0.7"
+            android:text="作者：hsuweien  ·  v0.2.0"
+            android:textSize="12sp" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:orientation="horizontal">
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="12dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="連線設定"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <RadioGroup
+                android:id="@+id/radioMode"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <RadioButton
+                    android:id="@+id/radioTcp"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
+                    android:text="TCP (推薦)" />
+
+                <RadioButton
+                    android:id="@+id/radioUdp"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:text="UDP (部分版本不相容)" />
+            </RadioGroup>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnPresetLocal"
+                    style="?android:attr/buttonBarButtonStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="本機 127.0.0.1"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btnPresetLan"
+                    style="?android:attr/buttonBarButtonStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:text="熱點 / 區網 0.0.0.0"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/editHost"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="2"
+                    android:hint="Host"
+                    android:inputType="text"
+                    android:text="127.0.0.1" />
+
+                <EditText
+                    android:id="@+id/editPort"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:hint="Port"
+                    android:inputType="number"
+                    android:text="4354" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/txtLocalIps"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:alpha="0.85"
+                android:fontFamily="monospace"
+                android:paddingVertical="2dp"
+                android:text="本機 / 熱點 IP（點此重新整理）：偵測中..."
+                android:textSize="12sp" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switchLed"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:checked="true"
+                android:text="啟用 18 通道按鍵燈效回傳" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switchInvertLever"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:checked="false"
+                android:text="反轉搖桿方向 (Invert Lever)" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switchCardButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="COIN / SERVICE 鍵模擬刷卡" />
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switchKeepScreenOn"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:checked="false"
+                android:text="保持螢幕常亮 (熱點防休眠)" />
 
             <EditText
-                android:id="@+id/editHost"
-                android:layout_width="0dp"
+                android:id="@+id/editAimeCode"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="2"
-                android:hint="Host"
-                android:inputType="text"
-                android:text="127.0.0.1" />
-
-            <EditText
-                android:id="@+id/editPort"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:layout_weight="1"
-                android:hint="Port"
+                android:layout_marginTop="4dp"
+                android:hint="20位 Aime 卡號 (供 COIN/SERVICE 鍵刷卡)"
                 android:inputType="number"
-                android:text="4354" />
+                android:maxLength="24" />
+
+            <Button
+                android:id="@+id/btnScanCard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="手動刷卡 (1秒)" />
         </LinearLayout>
-
-        <androidx.appcompat.widget.SwitchCompat
-            android:id="@+id/switchLed"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:checked="true"
-            android:text="啟用 18 通道按鍵燈效回傳" />
-
-        <androidx.appcompat.widget.SwitchCompat
-            android:id="@+id/switchInvertLever"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:checked="false"
-            android:text="反轉搖桿方向 (Invert Lever)" />
-
-        <androidx.appcompat.widget.SwitchCompat
-            android:id="@+id/switchCardButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:checked="true"
-            android:text="COIN / SERVICE 鍵模擬刷卡" />
-
-        <EditText
-            android:id="@+id/editAimeCode"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:hint="20位 Aime 卡號 (供 COIN/SERVICE 鍵刷卡)"
-            android:inputType="number"
-            android:maxLength="24" />
-
-        <Button
-            android:id="@+id/btnScanCard"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="手動刷卡 (1秒)" />
 
         <Button
             android:id="@+id/btnRequestUsb"
@@ -138,32 +210,81 @@
                 android:text="停止服務" />
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/txtStatus"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:fontFamily="monospace"
-            android:text="狀態：待機中"
-            android:textSize="13sp" />
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="12dp">
 
-        <ProgressBar
-            android:id="@+id/progressLever"
-            style="?android:attr/progressBarStyleHorizontal"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:max="65535"
-            android:progress="32768" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="即時狀態與遙測"
+                android:textSize="15sp"
+                android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/txtTelemetry"
+            <TextView
+                android:id="@+id/txtStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:fontFamily="monospace"
+                android:text="狀態：待機中"
+                android:textSize="13sp" />
+
+            <ProgressBar
+                android:id="@+id/progressLever"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:max="65535"
+                android:progress="32768" />
+
+            <TextView
+                android:id="@+id/txtTelemetry"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:fontFamily="monospace"
+                android:text="搖桿與按鍵遙測：--"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:fontFamily="monospace"
-            android:text="搖桿與按鍵遙測：--"
-            android:textSize="13sp" />
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="12dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="使用教學與說明"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:lineSpacingExtra="3dp"
+                android:text="1. 適用手台：Rainbow-ONGEKI-2（IO4 魔改韌體 0CA3:0021），使用前請先切換為 IO4 模式，建議搭配外接供電 Type-C Hub。\n2. 本機 Android 遊玩：接上 OTG → 點「請求 USB 權限 / 掃描手台」並允許 → 點「本機 127.0.0.1」→「啟動橋接服務」→ 進 SaGEKI 將 Mageki 設為 TCP、127.0.0.1、Port 4354。\n3. 給 iPad / iPhone 遊玩（熱點模式）：Android 開啟 5 GHz 個人熱點並開啟「保持螢幕常亮」→ Host 點「熱點 / 區網 0.0.0.0」（若感覺無線抖動可關閉燈效回傳）→ iPad 連熱點並在 SaGEKI 輸入上方顯示的熱點 IP 與 Port 4354。\n4. 刷卡方式：輸入 20 位 Aime 卡號後，按手台 COIN / SERVICE 鍵或點「手動刷卡」。\n5. 防斷線建議：至手機「設定 → 應用程式 → SaGEKI Rainbow Bridge → 電池」設為「無限制」。"
+                android:textSize="12sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:alpha="0.85"
+                android:autoLink="web"
+                android:text="作者：hsuweien\nGitHub：https://github.com/hsuweien/sageki-rainbow-bridge"
+                android:textSize="12sp" />
+        </LinearLayout>
 
     </LinearLayout>
 </ScrollView>

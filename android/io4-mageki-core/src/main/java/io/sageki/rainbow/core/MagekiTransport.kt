@@ -10,6 +10,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.security.SecureRandom
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 
 enum class MagekiMode {
@@ -37,9 +38,15 @@ class MagekiTransport(
         fun onError(message: String)
     }
 
+    private data class TxItem(
+        val payload: ByteArray,
+        val allowWhenDisconnected: Boolean,
+    )
+
     private val running = AtomicBoolean(false)
     private val connected = AtomicBoolean(false)
     private val sendLock = Any()
+    private val sendQueue = LinkedBlockingQueue<TxItem>(512)
     private val token: Int = SecureRandom().nextInt(254) + 1
 
     @Volatile
@@ -59,6 +66,7 @@ class MagekiTransport(
 
     private var workerThread: Thread? = null
     private var heartbeatThread: Thread? = null
+    private var txThread: Thread? = null
 
     val isConnected: Boolean
         get() = connected.get()
@@ -75,12 +83,37 @@ class MagekiTransport(
         heartbeatThread = Thread({
             runHeartbeatLoop()
         }, "Mageki-Heartbeat-${config.mode}").apply { start() }
+
+        txThread = Thread({
+            runTxLoop()
+        }, "Mageki-Tx-${config.mode}").apply { start() }
     }
 
     fun sendFrame(payload: ByteArray, allowWhenDisconnected: Boolean = false) {
         if (!running.get()) return
         if (!allowWhenDisconnected && !connected.get()) return
+        val item = TxItem(payload, allowWhenDisconnected)
+        if (!sendQueue.offer(item)) {
+            sendQueue.poll()
+            sendQueue.offer(item)
+        }
+    }
 
+    private fun runTxLoop() {
+        while (running.get()) {
+            val item = try {
+                sendQueue.take()
+            } catch (_: InterruptedException) {
+                break
+            }
+            if (!running.get()) break
+            if (!item.allowWhenDisconnected && !connected.get()) continue
+            writeDirect(item.payload)
+        }
+    }
+
+    private fun writeDirect(payload: ByteArray) {
+        if (!running.get()) return
         when (config.mode) {
             MagekiMode.TCP -> synchronized(sendLock) {
                 val sock = clientSocket ?: return
@@ -310,6 +343,7 @@ class MagekiTransport(
             }
         }
         clientSocket = null
+        sendQueue.clear()
         setConnected(false)
     }
 
@@ -322,6 +356,8 @@ class MagekiTransport(
     override fun close() {
         if (!running.compareAndSet(true, false)) return
         heartbeatThread?.interrupt()
+        txThread?.interrupt()
+        sendQueue.clear()
         synchronized(sendLock) { dropTcpClientLocked() }
         try {
             serverSocket?.close()
