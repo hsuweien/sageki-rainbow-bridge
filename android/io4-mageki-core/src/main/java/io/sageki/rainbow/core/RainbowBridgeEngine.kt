@@ -318,20 +318,22 @@ class RainbowBridgeEngine(
     }
 
     private fun handleCardButtonState(opButtons: Int) {
-        val physicalService = (opButtons and RainbowIo4Protocol.OP_SERVICE) != 0
-        val coinDown = (opButtons and RainbowIo4Protocol.OP_COIN) != 0
+        val resolved = CoinButtonController.resolveButtons(
+            options.controllerType,
+            options.cardButtonMode,
+            opButtons,
+        )
         val out = synchronized(scanLock) {
-            coinController.update(System.currentTimeMillis(), physicalService, coinDown)
+            coinController.update(
+                System.currentTimeMillis(),
+                physicalService = resolved.directServiceDown,
+                coinDown = resolved.scanButtonDown,
+            )
         }
         applyCoinOutput(out)
 
         if (!scanByButtonEnabled && options.cardButtonMode != CardButtonMode.OFF) {
-            val fallbackDown = when (options.cardButtonMode) {
-                CardButtonMode.COIN -> coinDown
-                CardButtonMode.SERVICE -> physicalService
-                CardButtonMode.COIN_OR_SERVICE -> coinDown || physicalService
-                CardButtonMode.OFF -> false
-            }
+            val fallbackDown = resolved.scanButtonDown
             if (fallbackDown != lastFallbackPressed) {
                 lastFallbackPressed = fallbackDown
                 options.onCardButtonFallback?.invoke(fallbackDown)

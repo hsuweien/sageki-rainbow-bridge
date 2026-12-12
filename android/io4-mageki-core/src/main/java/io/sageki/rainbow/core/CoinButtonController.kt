@@ -23,6 +23,11 @@ class CoinButtonController(
         val scheduleWakeupAfterMs: Long? = null,
     )
 
+    data class ResolvedButtons(
+        val directServiceDown: Boolean,
+        val scanButtonDown: Boolean,
+    )
+
     private var coinDown = false
     private var coinDownAtMs = 0L
     private var coinLongTriggered = false
@@ -132,5 +137,41 @@ class CoinButtonController(
         const val DEFAULT_LONG_PRESS_MS = 500L
         const val DEFAULT_SHORT_PULSE_MS = 80L
         const val DEFAULT_MIN_SCAN_MS = 1000L
+
+        /**
+         * Rainbow IO4 firmware reports its physical COIN button on [RainbowIo4Protocol.OP_SERVICE]
+         * (`buf[29] & 0x40`) rather than `OP_COIN`, whereas ONTROLLER maps FN2 to `OP_COIN`.
+         */
+        fun resolveButtons(
+            controllerType: ControllerType,
+            cardButtonMode: CardButtonMode,
+            opButtons: Int,
+        ): ResolvedButtons {
+            val physicalService = (opButtons and RainbowIo4Protocol.OP_SERVICE) != 0
+            val physicalCoin = (opButtons and RainbowIo4Protocol.OP_COIN) != 0
+            val effectiveMode = if (controllerType == ControllerType.RAINBOW && cardButtonMode == CardButtonMode.COIN) {
+                CardButtonMode.COIN_OR_SERVICE
+            } else {
+                cardButtonMode
+            }
+            return when (effectiveMode) {
+                CardButtonMode.OFF -> ResolvedButtons(
+                    directServiceDown = physicalService || physicalCoin,
+                    scanButtonDown = false,
+                )
+                CardButtonMode.COIN -> ResolvedButtons(
+                    directServiceDown = physicalService,
+                    scanButtonDown = physicalCoin,
+                )
+                CardButtonMode.SERVICE -> ResolvedButtons(
+                    directServiceDown = physicalCoin,
+                    scanButtonDown = physicalService,
+                )
+                CardButtonMode.COIN_OR_SERVICE -> ResolvedButtons(
+                    directServiceDown = false,
+                    scanButtonDown = physicalCoin || physicalService,
+                )
+            }
+        }
     }
 }

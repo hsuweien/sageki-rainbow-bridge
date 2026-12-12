@@ -372,4 +372,88 @@ class ProtocolTest {
         assertEquals("S", OntrollerOptionsProtocol.hidKeyLabel(0x16))
         assertEquals("Enter", OntrollerOptionsProtocol.hidKeyLabel(0x28))
     }
+
+    @Test
+    fun rainbowServiceBitTriggersLongPressCardScan() {
+        val rSvc = CoinButtonController.resolveButtons(
+            ControllerType.RAINBOW,
+            CardButtonMode.COIN,
+            RainbowIo4Protocol.OP_SERVICE,
+        )
+        assertEquals(
+            CoinButtonController.ResolvedButtons(directServiceDown = false, scanButtonDown = true),
+            rSvc,
+        )
+
+        val ctrl = CoinButtonController(longPressScanEnabled = true)
+        var out = ctrl.update(1000L, physicalService = rSvc.directServiceDown, coinDown = rSvc.scanButtonDown)
+        assertEquals(false, out.serviceActive)
+        assertEquals(false, out.scanActive)
+        val rRelease = CoinButtonController.resolveButtons(ControllerType.RAINBOW, CardButtonMode.COIN, 0)
+        out = ctrl.update(1150L, physicalService = rRelease.directServiceDown, coinDown = rRelease.scanButtonDown)
+        assertEquals(true, out.serviceActive)
+        assertEquals(false, out.scanActive)
+        out = ctrl.tick(1235L)
+        assertEquals(false, out.serviceActive)
+
+        out = ctrl.update(2000L, physicalService = rSvc.directServiceDown, coinDown = rSvc.scanButtonDown)
+        assertEquals(false, out.scanActive)
+        out = ctrl.update(2500L, physicalService = rSvc.directServiceDown, coinDown = rSvc.scanButtonDown)
+        assertEquals(true, out.scanActive)
+        assertEquals(false, out.serviceActive)
+        out = ctrl.update(2600L, physicalService = rRelease.directServiceDown, coinDown = rRelease.scanButtonDown)
+        assertEquals(false, out.serviceActive)
+        assertEquals(true, out.scanActive)
+
+        assertEquals(
+            CoinButtonController.ResolvedButtons(directServiceDown = false, scanButtonDown = true),
+            CoinButtonController.resolveButtons(
+                ControllerType.RAINBOW,
+                CardButtonMode.COIN,
+                RainbowIo4Protocol.OP_COIN,
+            ),
+        )
+        assertEquals(
+            CoinButtonController.ResolvedButtons(directServiceDown = true, scanButtonDown = false),
+            CoinButtonController.resolveButtons(
+                ControllerType.RAINBOW,
+                CardButtonMode.OFF,
+                RainbowIo4Protocol.OP_SERVICE,
+            ),
+        )
+
+        assertEquals(
+            CoinButtonController.ResolvedButtons(directServiceDown = false, scanButtonDown = true),
+            CoinButtonController.resolveButtons(
+                ControllerType.ONTROLLER,
+                CardButtonMode.COIN,
+                RainbowIo4Protocol.OP_COIN,
+            ),
+        )
+        assertEquals(
+            CoinButtonController.ResolvedButtons(directServiceDown = true, scanButtonDown = false),
+            CoinButtonController.resolveButtons(
+                ControllerType.ONTROLLER,
+                CardButtonMode.COIN,
+                RainbowIo4Protocol.OP_SERVICE,
+            ),
+        )
+
+        assertEquals(
+            CoinButtonController.ResolvedButtons(directServiceDown = true, scanButtonDown = true),
+            CoinButtonController.resolveButtons(
+                ControllerType.ONTROLLER,
+                CardButtonMode.SERVICE,
+                RainbowIo4Protocol.OP_COIN or RainbowIo4Protocol.OP_SERVICE,
+            ),
+        )
+        assertEquals(
+            CoinButtonController.ResolvedButtons(directServiceDown = false, scanButtonDown = true),
+            CoinButtonController.resolveButtons(
+                ControllerType.ONTROLLER,
+                CardButtonMode.COIN_OR_SERVICE,
+                RainbowIo4Protocol.OP_SERVICE,
+            ),
+        )
+    }
 }
