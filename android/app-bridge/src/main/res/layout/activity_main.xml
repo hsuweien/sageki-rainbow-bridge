@@ -24,7 +24,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
             android:alpha="0.78"
-            android:text="Rainbow-ONGEKI-2 (IO4) → SaGEKI Mageki  ·  v0.4.0"
+            android:text="Rainbow-ONGEKI-2 (IO4) → SaGEKI Mageki  ·  v0.5.0"
             android:textSize="13sp" />
 
         <LinearLayout
@@ -90,35 +90,19 @@
                     android:text="4354" />
             </LinearLayout>
 
-            <LinearLayout
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="偵測到的可用 IP（檢視參考）："
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-
-                <Button
-                    android:id="@+id/btnRefreshIps"
-                    style="?android:attr/buttonBarButtonStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:minHeight="34dp"
-                    android:text="重新整理"
-                    android:textSize="12sp" />
-            </LinearLayout>
+                android:layout_marginTop="8dp"
+                android:text="偵測到的可用 IP（自動偵測，供檢視參考）："
+                android:textSize="12sp"
+                android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/txtLocalIps"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
                 android:alpha="0.86"
                 android:fontFamily="monospace"
                 android:lineSpacingExtra="2dp"
@@ -146,7 +130,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:checked="true"
-                android:text="手台 COIN 鍵模擬刷卡" />
+                android:text="長按手台 COIN 鍵模擬刷卡（短按投幣）" />
 
             <androidx.appcompat.widget.SwitchCompat
                 android:id="@+id/switchKeepScreenOn"
@@ -160,7 +144,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:hint="20位 Aime 卡號 (供手台 COIN 鍵刷卡)"
+                android:hint="20位 Aime 卡號 (供長按 COIN 鍵刷卡)"
                 android:inputType="number"
                 android:maxLength="24" />
 
@@ -271,7 +255,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:lineSpacingExtra="3dp"
-                android:text="1. 適用手台：Rainbow-ONGEKI-2（IO4 魔改韌體 0CA3:0021），可在上方「Rainbow Manager 手台配置中心」切換 IO4 模式、校準搖桿與調整燈效。\n2. 連線步驟：接上 OTG → 點「請求 USB 權限 / 掃描手台」並允許 → IP 維持 127.0.0.1（要讓其他裝置連可改 0.0.0.0，可用 IP 見上方參考）→「啟動橋接服務」。\n3. SaGEKI 設定：將遊戲 Mageki 設為 TCP、位址 127.0.0.1、Port 4354。\n4. 刷卡與防斷線：填入 20 位 Aime 卡號後，按手台背面 COIN 鍵（或點「手動刷卡」）即可刷卡；長玩建議將本 App 電池設為「無限制」。"
+                android:text="1. 適用手台：Rainbow-ONGEKI-2（IO4 魔改韌體 0CA3:0021），可在上方「Rainbow Manager 手台配置中心」切換 IO4 模式、校準搖桿與調整燈效。\n2. 連線步驟：接上 OTG → 點「請求 USB 權限 / 掃描手台」並允許 → IP 維持 127.0.0.1（要讓其他裝置連可改 0.0.0.0，可用 IP 見上方自動偵測）→「啟動橋接服務」。\n3. SaGEKI 設定：將遊戲 Mageki 設為 TCP、位址 127.0.0.1、Port 4354。\n4. 刷卡與投幣：填入 20 位 Aime 卡號後，短按手台 COIN 鍵為原本投幣功能，長按 COIN 鍵 0.5 秒（或點「手動刷卡」）即模擬刷卡；長玩建議將本 App 電池設為「無限制」。"
                 android:textSize="12sp" />
 
             <TextView

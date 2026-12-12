@@ -190,4 +190,51 @@ class ProtocolTest {
         assertEquals("#ff0a00", RainbowManagerProtocol.RgbColor(255, 10, 0).toHex())
         assertEquals(RainbowManagerProtocol.RgbColor(255, 17, 34), RainbowManagerProtocol.RgbColor.fromHex("#F12"))
     }
+
+    @Test
+    fun coinShortPressCreditAndLongPressScan() {
+        val ctrl = CoinButtonController(longPressScanEnabled = true)
+
+        // 1. Short press COIN (< 500ms) -> credit pulse on release, no scan
+        var o = ctrl.update(1000L, physicalService = false, coinDown = true)
+        assertEquals(false, o.serviceActive)
+        assertEquals(false, o.scanActive)
+        o = ctrl.update(1150L, physicalService = false, coinDown = false)
+        assertEquals(true, o.serviceChanged)
+        assertEquals(true, o.serviceActive)
+        assertEquals(false, o.scanActive)
+        o = ctrl.tick(1235L)
+        assertEquals(true, o.serviceChanged)
+        assertEquals(false, o.serviceActive)
+
+        // 2. Long press COIN (>= 500ms) -> scan starts at 500ms, held >= 1000ms, no credit on release
+        o = ctrl.update(2000L, physicalService = false, coinDown = true)
+        assertEquals(false, o.scanActive)
+        o = ctrl.update(2500L, physicalService = false, coinDown = true)
+        assertEquals(true, o.scanChanged)
+        assertEquals(true, o.scanActive)
+        assertEquals(false, o.serviceActive)
+        o = ctrl.update(2600L, physicalService = false, coinDown = false)
+        assertEquals(false, o.serviceActive)
+        assertEquals(true, o.scanActive)
+        o = ctrl.tick(3499L)
+        assertEquals(true, o.scanActive)
+        o = ctrl.tick(3500L)
+        assertEquals(true, o.scanChanged)
+        assertEquals(false, o.scanActive)
+
+        // 3. Physical SERVICE passthrough during COIN short press
+        o = ctrl.update(4000L, physicalService = true, coinDown = false)
+        assertEquals(true, o.serviceActive)
+        o = ctrl.update(4050L, physicalService = true, coinDown = true)
+        o = ctrl.update(4100L, physicalService = false, coinDown = false)
+        assertEquals(true, o.serviceActive)
+        o = ctrl.tick(4185L)
+        assertEquals(false, o.serviceActive)
+
+        // 4. Passthrough mode when longPressScanEnabled = false
+        val pass = CoinButtonController(longPressScanEnabled = false)
+        assertEquals(true, pass.update(5000L, physicalService = false, coinDown = true).serviceActive)
+        assertEquals(false, pass.update(5100L, physicalService = false, coinDown = false).serviceActive)
+    }
 }

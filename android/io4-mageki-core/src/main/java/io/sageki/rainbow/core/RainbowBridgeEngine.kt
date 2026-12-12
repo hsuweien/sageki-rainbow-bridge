@@ -83,17 +83,13 @@ class RainbowBridgeEngine(
     private val aimeBcd: ByteArray? = MagekiProtocol.parseAimeAccessCode(options.aimeAccessCode)
     private val scanByButtonEnabled: Boolean =
         aimeBcd != null && options.cardButtonMode != CardButtonMode.OFF
-    private val suppressService: Boolean = scanByButtonEnabled &&
-        (options.cardButtonMode == CardButtonMode.SERVICE || options.cardButtonMode == CardButtonMode.COIN_OR_SERVICE)
+    private val coinController = CoinButtonController(longPressScanEnabled = scanByButtonEnabled)
 
     @Volatile
-    private var lastButtonCardPressed = false
+    private var lastFallbackPressed = false
 
     @Volatile
-    private var lastScanActive = false
-
-    @Volatile
-    private var manualScanUntilMs = 0L
+    private var pendingWakeupDeadlineMs = 0L
 
     @Volatile
     private var usbTransport: UsbIo4Transport? = null
@@ -136,8 +132,9 @@ class RainbowBridgeEngine(
                         prevIo4State = null
                         lastSentLever = null
                         synchronized(scanLock) {
-                            lastScanActive = false
-                            lastButtonCardPressed = false
+                            coinController.reset()
+                            lastFallbackPressed = false
+                            pendingWakeupDeadlineMs = 0L
                         }
                     }
                     updateSnapshot { it.copy(magekiConnected = connected) }
@@ -230,7 +227,7 @@ class RainbowBridgeEngine(
                         state,
                         lastSentLever,
                         invertLever = options.invertLever,
-                        suppressService = suppressService,
+                        suppressService = true,
                         leverDeadband = options.leverDeadband,
                     )
                     prevIo4State = state
@@ -294,59 +291,73 @@ class RainbowBridgeEngine(
 
     fun triggerManualAimeScan(durationMs: Long = 1000L): Boolean {
         if (!running.get() || aimeBcd == null) return false
-        val targetUntil = System.currentTimeMillis() + durationMs
-        synchronized(scanLock) {
-            if (targetUntil > manualScanUntilMs) {
-                manualScanUntilMs = targetUntil
-            }
-            syncScanStateLocked(true)
+        val out = synchronized(scanLock) {
+            coinController.triggerManualScan(System.currentTimeMillis(), durationMs)
         }
-        Thread({ runManualScanRelease(durationMs) }, "Rainbow-ManualScanRelease").start()
+        applyCoinOutput(out)
         return true
     }
 
-    private fun runManualScanRelease(durationMs: Long) {
+    private fun handleCardButtonState(opButtons: Int) {
+        val physicalService = (opButtons and RainbowIo4Protocol.OP_SERVICE) != 0
+        val coinDown = (opButtons and RainbowIo4Protocol.OP_COIN) != 0
+        val out = synchronized(scanLock) {
+            coinController.update(System.currentTimeMillis(), physicalService, coinDown)
+        }
+        applyCoinOutput(out)
+
+        if (!scanByButtonEnabled && options.cardButtonMode != CardButtonMode.OFF) {
+            val fallbackDown = when (options.cardButtonMode) {
+                CardButtonMode.COIN -> coinDown
+                CardButtonMode.SERVICE -> physicalService
+                CardButtonMode.COIN_OR_SERVICE -> coinDown || physicalService
+                CardButtonMode.OFF -> false
+            }
+            if (fallbackDown != lastFallbackPressed) {
+                lastFallbackPressed = fallbackDown
+                options.onCardButtonFallback?.invoke(fallbackDown)
+            }
+        }
+    }
+
+    private fun applyCoinOutput(out: CoinButtonController.Output) {
+        if (out.serviceChanged) {
+            magekiTransport?.sendFrame(MagekiProtocol.encodeService(out.serviceActive))
+        }
+        if (out.scanChanged) {
+            val bcd = aimeBcd
+            if (bcd != null) {
+                val frame = if (out.scanActive) MagekiProtocol.encodeScanAimeBcd(bcd) else MagekiProtocol.encodeScanIdle()
+                magekiTransport?.sendFrame(frame)
+            }
+        }
+        val delayMs = out.scheduleWakeupAfterMs ?: return
+        val desiredDeadline = System.currentTimeMillis() + delayMs
+        val shouldSpawn = synchronized(scanLock) {
+            if (pendingWakeupDeadlineMs == 0L || desiredDeadline < pendingWakeupDeadlineMs) {
+                pendingWakeupDeadlineMs = desiredDeadline
+                true
+            } else {
+                false
+            }
+        }
+        if (shouldSpawn) {
+            Thread({ runCoinWakeup(delayMs) }, "Rainbow-CoinWakeup").start()
+        }
+    }
+
+    private fun runCoinWakeup(delayMs: Long) {
         try {
-            Thread.sleep(durationMs)
+            Thread.sleep(delayMs)
         } catch (_: InterruptedException) {
             return
         }
         if (!running.get()) return
-        synchronized(scanLock) {
-            val active = lastButtonCardPressed || System.currentTimeMillis() < manualScanUntilMs
-            syncScanStateLocked(active)
+        val out = synchronized(scanLock) {
+            pendingWakeupDeadlineMs = 0L
+            coinController.tick(System.currentTimeMillis())
         }
-    }
-
-    private fun isCardButtonPressed(opButtons: Int): Boolean = when (options.cardButtonMode) {
-        CardButtonMode.OFF -> false
-        CardButtonMode.COIN -> (opButtons and RainbowIo4Protocol.OP_COIN) != 0
-        CardButtonMode.SERVICE -> (opButtons and RainbowIo4Protocol.OP_SERVICE) != 0
-        CardButtonMode.COIN_OR_SERVICE ->
-            (opButtons and (RainbowIo4Protocol.OP_COIN or RainbowIo4Protocol.OP_SERVICE)) != 0
-    }
-
-    private fun handleCardButtonState(opButtons: Int) {
-        if (options.cardButtonMode == CardButtonMode.OFF) return
-        val pressed = isCardButtonPressed(opButtons)
-        if (scanByButtonEnabled) {
-            synchronized(scanLock) {
-                lastButtonCardPressed = pressed
-                val active = pressed || System.currentTimeMillis() < manualScanUntilMs
-                syncScanStateLocked(active)
-            }
-        } else if (pressed != lastButtonCardPressed) {
-            lastButtonCardPressed = pressed
-            options.onCardButtonFallback?.invoke(pressed)
-        }
-    }
-
-    private fun syncScanStateLocked(active: Boolean) {
-        if (active == lastScanActive) return
-        val bcd = aimeBcd ?: return
-        lastScanActive = active
-        val frame = if (active) MagekiProtocol.encodeScanAimeBcd(bcd) else MagekiProtocol.encodeScanIdle()
-        magekiTransport?.sendFrame(frame)
+        applyCoinOutput(out)
     }
 
     private fun updateSnapshot(transform: (BridgeSnapshot) -> BridgeSnapshot) {

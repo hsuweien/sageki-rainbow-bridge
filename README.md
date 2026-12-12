@@ -96,7 +96,7 @@ python -m tools.mageki_bridge_pc --dump
 ### 方式 A：獨立橋接 App（`app.SaGEKI.RainbowBridge`，推薦優先測試）
 1. 安裝簽名版 `app-bridge-release.apk`（若尚未設定 GitHub Secrets 則為 `app-bridge-debug.apk`），並接上 OTG + Rainbow-ONGEKI-2（建議使用帶 PD 供電的 Type-C Hub 避免 70 顆燈珠造成 OTG 掉電）。
 2. 若手台尚未切換成 **IO4 模式**，可直接點 App 內的 **Rainbow Manager 手台配置中心** 切換模式、執行搖桿雙端校準或設定燈條／按鍵純色燈效（透過 USB HID Feature Report ID 2）。
-3. 在橋接 App 內點 **請求 USB 權限 / 掃描手台** → 填入 20 位 Aime 卡號（開啟「**手台 COIN 鍵模擬刷卡**」）→ IP 預設 `127.0.0.1`（要讓其他裝置連可改 `0.0.0.0`）→ 點 **啟動橋接服務**。
+3. 在橋接 App 內點 **請求 USB 權限 / 掃描手台** → 填入 20 位 Aime 卡號（開啟「**長按手台 COIN 鍵模擬刷卡（短按投幣）**」，短按 `COIN` 觸發投幣，長按 0.5 秒模擬刷卡）→ IP 預設 `127.0.0.1`（要讓其他裝置連可改 `0.0.0.0`，下方自動偵測可用 IP）→ 點 **啟動橋接服務**。
 4. 打開原版 **SaGEKI → 設定 → Mageki**，選 **TCP**、`127.0.0.1`、`4354`，即可直接遊玩。（註：已透過反組譯確認 `SaGEKI 20261028-100608` 的 `RunUdp` 存在固定傳入 `null` 目標位址的 Bug，請使用 **TCP** 模式。）
 
 ### 方式 B：NPatch 模組（`xposed-npatch-module`）

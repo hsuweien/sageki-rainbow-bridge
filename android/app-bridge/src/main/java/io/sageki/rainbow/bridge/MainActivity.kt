@@ -11,9 +11,15 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
@@ -55,6 +61,17 @@ class MainActivity : AppCompatActivity() {
     private var bridgeService: BridgeForegroundService? = null
     private var serviceBound = false
     private var receiverRegistered = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var ipRefreshRunning = false
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    private val ipRefreshRunnable = object : Runnable {
+        override fun run() {
+            if (!ipRefreshRunning) return
+            refreshLocalIps()
+            mainHandler.postDelayed(this, 3000L)
+        }
+    }
 
     private val snapshotListener: (BridgeSnapshot) -> Unit = { snap ->
         runOnUiThread { renderSnapshot(snap) }
@@ -128,9 +145,6 @@ class MainActivity : AppCompatActivity() {
         refreshLocalIps()
         requestNotificationPermissionIfNeeded()
 
-        findViewById<Button>(R.id.btnRefreshIps).setOnClickListener {
-            refreshLocalIps()
-        }
         switchKeepScreenOn.setOnCheckedChangeListener { _, isChecked ->
             applyKeepScreenOn(isChecked)
             savePrefs()
@@ -173,7 +187,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        refreshLocalIps()
+        ipRefreshRunning = true
+        mainHandler.removeCallbacks(ipRefreshRunnable)
+        mainHandler.post(ipRefreshRunnable)
+        registerNetworkIpWatcher()
         bindService(
             Intent(this, BridgeForegroundService::class.java),
             serviceConnection,
@@ -182,6 +199,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        ipRefreshRunning = false
+        mainHandler.removeCallbacks(ipRefreshRunnable)
+        unregisterNetworkIpWatcher()
         if (serviceBound) {
             bridgeService?.removeSnapshotListener(snapshotListener)
             unbindService(serviceConnection)
@@ -337,6 +357,35 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun registerNetworkIpWatcher() {
+        if (networkCallback != null) return
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                mainHandler.post { refreshLocalIps() }
+            }
+
+            override fun onLost(network: Network) {
+                mainHandler.post { refreshLocalIps() }
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                mainHandler.post { refreshLocalIps() }
+            }
+        }
+        runCatching {
+            cm.registerNetworkCallback(NetworkRequest.Builder().build(), cb)
+            networkCallback = cb
+        }
+    }
+
+    private fun unregisterNetworkIpWatcher() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        runCatching { cm.unregisterNetworkCallback(cb) }
+    }
+
     private fun refreshLocalIps() {
         val ips = runCatching {
             NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
@@ -348,12 +397,15 @@ class MainActivity : AppCompatActivity() {
                 .distinct()
         }.getOrDefault(emptyList())
 
-        txtLocalIps.text = buildString {
+        val nextText = buildString {
             append("127.0.0.1（本機 SaGEKI 推薦）\n")
             append("0.0.0.0（監聽所有介面）")
             for (ip in ips) {
                 append('\n').append(ip)
             }
+        }
+        if (nextText != txtLocalIps.text.toString()) {
+            txtLocalIps.text = nextText
         }
     }
 
