@@ -73,4 +73,10 @@
                 android:value="USB HID arcade controller bridge to local Mageki TCP/UDP socket" />
         </service>
     </application>
+
+    <queries>
+        <intent>
+            <action android:name="android.nfc.action.TECH_DISCOVERED" />
+        </intent>
+    </queries>
 </manifest>

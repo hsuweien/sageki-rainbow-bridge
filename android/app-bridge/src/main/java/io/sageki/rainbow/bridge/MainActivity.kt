@@ -22,6 +22,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.Settings
 import android.view.View
 import android.view.WindowManager
 import android.widget.AdapterView
@@ -63,6 +64,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchInvertLever: SwitchCompat
     private lateinit var switchCardButton: SwitchCompat
     private lateinit var switchPhoneNfc: SwitchCompat
+    private lateinit var txtNfcConflict: TextView
+    private lateinit var btnNfcSettings: Button
     private lateinit var switchKeepScreenOn: SwitchCompat
     private lateinit var editAimeCode: EditText
     private lateinit var txtLocalIps: TextView
@@ -170,6 +173,8 @@ class MainActivity : AppCompatActivity() {
         switchInvertLever = findViewById(R.id.switchInvertLever)
         switchCardButton = findViewById(R.id.switchCardButton)
         switchPhoneNfc = findViewById(R.id.switchPhoneNfc)
+        txtNfcConflict = findViewById(R.id.txtNfcConflict)
+        btnNfcSettings = findViewById(R.id.btnNfcSettings)
         switchKeepScreenOn = findViewById(R.id.switchKeepScreenOn)
         editAimeCode = findViewById(R.id.editAimeCode)
         txtLocalIps = findViewById(R.id.txtLocalIps)
@@ -196,12 +201,18 @@ class MainActivity : AppCompatActivity() {
             switchPhoneNfc.isEnabled = false
         }
         updateControllerUi()
+        refreshNfcGuidanceUi()
         refreshLocalIps()
         requestNotificationPermissionIfNeeded()
+
+        btnNfcSettings.setOnClickListener {
+            openSystemNfcSettings()
+        }
 
         switchPhoneNfc.setOnCheckedChangeListener { _, isChecked ->
             savePrefs()
             updateNfcReaderMode()
+            refreshNfcGuidanceUi()
             if (latestSnapshot.running) {
                 startService(
                     Intent(this, BridgeForegroundService::class.java).apply {
@@ -284,6 +295,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         updateNfcReaderMode()
+        refreshNfcGuidanceUi()
         renderSnapshot(latestSnapshot)
     }
 
@@ -570,6 +582,60 @@ class MainActivity : AppCompatActivity() {
             }
         }
         renderSnapshot(latestSnapshot)
+    }
+
+    private fun findConflictingNfcApps(): List<String> {
+        val intent = Intent(NfcAdapter.ACTION_TECH_DISCOVERED)
+        val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.queryIntentActivities(intent, 0)
+        }
+        val ignoredPackages = setOf(
+            packageName,
+            "com.android.apps.tag",
+            "com.android.nfc",
+            "com.google.android.tag",
+        )
+        return resolved
+            .mapNotNull { info ->
+                val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
+                if (pkg in ignoredPackages) return@mapNotNull null
+                info.loadLabel(packageManager)?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: pkg
+            }
+            .distinct()
+    }
+
+    private fun refreshNfcGuidanceUi() {
+        if (nfcAdapter == null || !switchPhoneNfc.isChecked) {
+            txtNfcConflict.visibility = View.GONE
+            btnNfcSettings.visibility = View.GONE
+            return
+        }
+        btnNfcSettings.visibility = View.VISIBLE
+        val conflicts = findConflictingNfcApps()
+        if (conflicts.isEmpty()) {
+            txtNfcConflict.visibility = View.GONE
+        } else {
+            txtNfcConflict.text = "⚠ 偵測到其他 NFC 讀卡 App（${conflicts.joinToString("、")}），背景刷卡可能跳出選擇窗。\n請點下方按鈕進入系統設定 →「透過 NFC 啟動」，將其關閉並只保留本 App 開啟。"
+            txtNfcConflict.visibility = View.VISIBLE
+        }
+    }
+
+    private fun openSystemNfcSettings() {
+        val actions = arrayOf(
+            Settings.ACTION_NFC_SETTINGS,
+            Settings.ACTION_WIRELESS_SETTINGS,
+            Settings.ACTION_SETTINGS,
+        )
+        for (action in actions) {
+            val ok = runCatching {
+                startActivity(Intent(action))
+                true
+            }.getOrDefault(false)
+            if (ok) return
+        }
     }
 
     private fun applyKeepScreenOn(enabled: Boolean) {
