@@ -12,6 +12,7 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
+import android.nfc.NfcAdapter
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
@@ -78,6 +79,7 @@ class BridgeForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                NfcBackgroundScanActivity.setEnabled(this, false)
                 stopEngine()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -95,6 +97,36 @@ class BridgeForegroundService : Service() {
                 return START_STICKY
             }
 
+            ACTION_NFC_SCAN_AIME -> {
+                val code = intent.getStringExtra(EXTRA_AIME_CODE) ?: ""
+                val bcd = intent.getByteArrayExtra(EXTRA_AIME_BCD) ?: MagekiProtocol.parseAimeAccessCode(code)
+                if (code.isNotBlank() && bcd != null && bcd.size == 10) {
+                    engine?.triggerNfcAimeScan(code, bcd, 1500L)
+                }
+                return START_STICKY
+            }
+
+            ACTION_NFC_SCAN_FELICA -> {
+                val idm = intent.getByteArrayExtra(EXTRA_FELICA_IDM)
+                val pmm = intent.getByteArrayExtra(EXTRA_FELICA_PMM)
+                val sys = intent.getByteArrayExtra(EXTRA_FELICA_SYSCODE) ?: byteArrayOf(0x00, 0x03)
+                if (idm != null && pmm != null && idm.size == 8 && pmm.size == 8 && sys.size == 2) {
+                    engine?.triggerNfcFeliCaScan(idm, pmm, sys, 1500L)
+                }
+                return START_STICKY
+            }
+
+            ACTION_SET_BG_NFC -> {
+                val enabled = intent.getBooleanExtra(EXTRA_PHONE_NFC_ENABLED, false)
+                if (engine != null) {
+                    NfcBackgroundScanActivity.setEnabled(
+                        this,
+                        enabled && NfcAdapter.getDefaultAdapter(this) != null,
+                    )
+                }
+                return START_STICKY
+            }
+
             else -> {
                 val controllerName = intent?.getStringExtra(EXTRA_CONTROLLER_TYPE) ?: ControllerType.RAINBOW.name
                 val controllerType = runCatching { ControllerType.valueOf(controllerName) }.getOrDefault(ControllerType.RAINBOW)
@@ -108,6 +140,12 @@ class BridgeForegroundService : Service() {
                 val aimeCode = intent?.getStringExtra(EXTRA_AIME_CODE) ?: ""
                 val cardModeName = intent?.getStringExtra(EXTRA_CARD_BUTTON_MODE) ?: CardButtonMode.COIN.name
                 val cardMode = runCatching { CardButtonMode.valueOf(cardModeName) }.getOrDefault(CardButtonMode.COIN)
+                val phoneNfcEnabled = intent?.getBooleanExtra(EXTRA_PHONE_NFC_ENABLED, true) ?: true
+
+                NfcBackgroundScanActivity.setEnabled(
+                    this,
+                    phoneNfcEnabled && NfcAdapter.getDefaultAdapter(this) != null,
+                )
 
                 val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
@@ -142,6 +180,7 @@ class BridgeForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onDestroy() {
+        NfcBackgroundScanActivity.setEnabled(this, false)
         stopEngine()
         if (receiverRegistered) {
             unregisterReceiver(usbReceiver)
@@ -252,6 +291,9 @@ class BridgeForegroundService : Service() {
         const val ACTION_STOP = "io.sageki.rainbow.bridge.STOP"
         const val ACTION_NOTIFY_USB_READY = "io.sageki.rainbow.bridge.USB_READY"
         const val ACTION_MANUAL_SCAN = "io.sageki.rainbow.bridge.MANUAL_SCAN"
+        const val ACTION_NFC_SCAN_AIME = "io.sageki.rainbow.bridge.NFC_SCAN_AIME"
+        const val ACTION_NFC_SCAN_FELICA = "io.sageki.rainbow.bridge.NFC_SCAN_FELICA"
+        const val ACTION_SET_BG_NFC = "io.sageki.rainbow.bridge.SET_BG_NFC"
         const val EXTRA_CONTROLLER_TYPE = "controller_type"
         const val EXTRA_MODE = "mode"
         const val EXTRA_HOST = "host"
@@ -259,7 +301,12 @@ class BridgeForegroundService : Service() {
         const val EXTRA_LED_ENABLED = "led_enabled"
         const val EXTRA_INVERT_LEVER = "invert_lever"
         const val EXTRA_AIME_CODE = "aime_code"
+        const val EXTRA_AIME_BCD = "aime_bcd"
         const val EXTRA_CARD_BUTTON_MODE = "card_button_mode"
+        const val EXTRA_PHONE_NFC_ENABLED = "phone_nfc_enabled"
+        const val EXTRA_FELICA_IDM = "felica_idm"
+        const val EXTRA_FELICA_PMM = "felica_pmm"
+        const val EXTRA_FELICA_SYSCODE = "felica_syscode"
 
         private const val CHANNEL_ID = "rainbow_bridge_channel"
         private const val NOTIFICATION_ID = 1001

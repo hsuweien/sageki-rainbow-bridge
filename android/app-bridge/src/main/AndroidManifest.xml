@@ -47,6 +47,23 @@
             android:name=".OntrollerOptionsActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".NfcBackgroundScanActivity"
+            android:enabled="false"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.nfc.action.TECH_DISCOVERED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.nfc.action.TECH_DISCOVERED"
+                android:resource="@xml/nfc_tech_filter" />
+        </activity>
+
         <service
             android:name=".BridgeForegroundService"
             android:exported="false"

@@ -199,9 +199,17 @@ class MainActivity : AppCompatActivity() {
         refreshLocalIps()
         requestNotificationPermissionIfNeeded()
 
-        switchPhoneNfc.setOnCheckedChangeListener { _, _ ->
+        switchPhoneNfc.setOnCheckedChangeListener { _, isChecked ->
             savePrefs()
             updateNfcReaderMode()
+            if (latestSnapshot.running) {
+                startService(
+                    Intent(this, BridgeForegroundService::class.java).apply {
+                        action = BridgeForegroundService.ACTION_SET_BG_NFC
+                        putExtra(BridgeForegroundService.EXTRA_PHONE_NFC_ENABLED, isChecked && nfcAdapter != null)
+                    },
+                )
+            }
             renderSnapshot(latestSnapshot)
         }
 
@@ -280,6 +288,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        lastNfcUiNote = ""
         disableNfcReaderMode()
         super.onPause()
     }
@@ -323,6 +332,7 @@ class MainActivity : AppCompatActivity() {
                 BridgeForegroundService.EXTRA_CARD_BUTTON_MODE,
                 if (switchCardButton.isChecked) CardButtonMode.COIN.name else CardButtonMode.OFF.name,
             )
+            putExtra(BridgeForegroundService.EXTRA_PHONE_NFC_ENABLED, switchPhoneNfc.isChecked && nfcAdapter != null)
         }
         ContextCompat.startForegroundService(this, intent)
     }

@@ -24,7 +24,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
             android:alpha="0.78"
-            android:text="Rainbow / ONTROLLER → SaGEKI Mageki  ·  v0.7.1"
+            android:text="Rainbow / ONTROLLER → SaGEKI Mageki  ·  v0.7.2"
             android:textSize="13sp" />
 
         <LinearLayout
@@ -159,7 +159,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:checked="true"
-                android:text="啟用手機／平板 NFC 讀卡（感應自動更新卡號並刷卡）" />
+                android:text="啟用手機／平板 NFC 讀卡（含背景感應刷卡）" />
 
             <androidx.appcompat.widget.SwitchCompat
                 android:id="@+id/switchKeepScreenOn"
