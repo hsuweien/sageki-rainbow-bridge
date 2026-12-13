@@ -2,12 +2,21 @@ name: Build Android Bridge & NPatch Module
 
 on:
   push:
-  pull_request:
+    tags:
+      - "v*"
   workflow_dispatch:
+    inputs:
+      cleanup_old_runs:
+        description: "Delete older completed workflow runs"
+        type: boolean
+        default: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
 
     steps:
       - name: Checkout repository
@@ -88,10 +97,12 @@ jobs:
             exit 1
           fi
 
-      - name: Upload APKs
+      - name: Upload APKs (manual dispatch)
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: sageki-rainbow-android-apks
+          retention-days: 1
           path: |
             android/app-bridge/build/outputs/apk/release/*.apk
             android/app-bridge/build/outputs/apk/debug/*.apk
@@ -99,15 +110,67 @@ jobs:
             android/xposed-npatch-module/build/outputs/apk/debug/*.apk
 
       - name: Upload Signed Release APK
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: sageki-rainbow-release-apk
+          retention-days: 1
           if-no-files-found: ignore
           path: android/app-bridge/build/outputs/apk/release/app-bridge-release.apk
 
       - name: Upload Signed NPatch Release APK
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: sageki-rainbow-npatch-release-apk
+          retention-days: 1
           if-no-files-found: ignore
           path: android/xposed-npatch-module/build/outputs/apk/release/xposed-npatch-module-release.apk
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          BRIDGE_APK="android/app-bridge/build/outputs/apk/release/app-bridge-release.apk"
+          NPATCH_APK="android/xposed-npatch-module/build/outputs/apk/release/xposed-npatch-module-release.apk"
+          if [ ! -f "$BRIDGE_APK" ] || [ ! -f "$NPATCH_APK" ]; then
+            echo "::error title=Release Error::Signed release APKs not found for tag $TAG"
+            exit 1
+          fi
+          BRIDGE_ASSET="/tmp/SaGEKI-Rainbow-Bridge-${TAG}.apk"
+          NPATCH_ASSET="/tmp/SaGEKI-Rainbow-NPatch-${TAG}.apk"
+          cp "$BRIDGE_APK" "$BRIDGE_ASSET"
+          cp "$NPATCH_APK" "$NPATCH_ASSET"
+          printf '%s\n' \
+            "## SaGEKI Rainbow Bridge & NPatch ${TAG}" \
+            "" \
+            "### 下載檔案" \
+            "- **\`SaGEKI-Rainbow-Bridge-${TAG}.apk\`**：獨立橋接版（免改原版 SaGEKI APK）" \
+            "- **\`SaGEKI-Rainbow-NPatch-${TAG}.apk\`**：NPatch / LSPosed 模組版（含介面、手台直連、遊戲內 NFC 讀卡與 Lunatic / Re:Master 白譜協作接力修補）" \
+            "" \
+            "### 主要功能（雙版本已對齊同步）" \
+            "- 支援 **Rainbow (\`0CA3:0021\`)** 與 **ONTROLLER (\`0E8F:1216\`)**，並內建配置中心（模式切換／搖桿校準／燈效／按鍵設定）。" \
+            "- 18 通道按鍵燈效回傳、搖桿反轉、短按 \`COIN / FN2\` 投幣／Service ＋ 長按模擬刷卡。" \
+            "- 手機／平板 NFC 讀卡（支援 MIFARE Classic Aime/Banapassport 與 FeliCa）。" \
+            "- NPatch 版額外包含原生 ARM64 IL2CPP **Lunatic / Re:Master 白譜協作接力修補**與模組設定頁即時狀態顯示。" \
+            > /tmp/release-notes.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$BRIDGE_ASSET" "$NPATCH_ASSET" --clobber
+          else
+            gh release create "$TAG" "$BRIDGE_ASSET" "$NPATCH_ASSET" \
+              --title "SaGEKI Rainbow Bridge & NPatch ${TAG}" \
+              --notes-file /tmp/release-notes.md
+          fi
+
+      - name: Clean up older workflow runs
+        if: success() && (startsWith(github.ref, 'refs/tags/v') || inputs.cleanup_old_runs == true)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RUN_IDS=$(gh api --paginate "repos/${{ github.repository }}/actions/runs?per_page=100" --jq ".workflow_runs[] | select(.id != ${GITHUB_RUN_ID} and .status == \"completed\") | .id" || true)
+          for id in $RUN_IDS; do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/runs/${id}" >/dev/null 2>&1 || true
+          done

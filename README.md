@@ -1,22 +1,23 @@
-# SaGEKI × Rainbow-ONGEKI-2 原生控制器專案
+# SaGEKI × Rainbow / ONTROLLER 原生控制器專案
 
-GitHub：https://github.com/hsuweien/sageki-rainbow-bridge
+GitHub：https://github.com/hsuweien/sageki-rainbow-bridge  
+Releases 下載：https://github.com/hsuweien/sageki-rainbow-bridge/releases
 
-本專案致力於讓 **Rainbow-ONGEKI-2（魔改 IO4 韌體）** 與 **DJDAO / Gamo2 ONTROLLER** 在 **Android** 平台上以原生手台方式遊玩 **SaGEKI (`jp.anontokyo.SaGEKI`)**。
+本專案讓 **Rainbow-ONGEKI-2（IO4 韌體模式）** 與 **DJDAO / Gamo2 ONTROLLER（WINUSB 模式）** 在 **Android** 平台上以原生街機手台方式遊玩 **SaGEKI (`jp.anontokyo.SaGEKI`)**。
 
-核心架構採用 **SaGEKI 內建 `MU3.MagekiControllerService`（`127.0.0.1` TCP/UDP）＋ Android `UsbManager` IO4 HID 驅動**，完全不需要 Hook `libil2cpp.so`，同時提供：
-1. **獨立 Android 橋接 App**（`android/app-bridge`，**完全免改原版 SaGEKI APK**）
-2. **純 Kotlin NPatch / LSPosed API 102 模組**（`android/xposed-npatch-module`，注入遊戲進程自動橋接並攔截複合鍵盤誤觸）
-3. **PC 測試模擬器與有線轉發橋**（`tools/mageki_bridge_pc.py`，可立刻透過區網或 ADB 實測 SaGEKI）
+核心架構採用 **SaGEKI 內建 `MU3.MagekiControllerService`（`127.0.0.1` TCP/UDP）＋ Android `UsbManager` HID 驅動**，提供兩種版本（目前同步為 **`v0.8.0`**）：
+1. **獨立 Android 橋接 App**（`android/app-bridge` → `SaGEKI-Rainbow-Bridge-v0.8.0.apk`，**完全免改原版 SaGEKI APK**）
+2. **NPatch / LSPosed API 102 模組**（`android/xposed-npatch-module` → `SaGEKI-Rainbow-NPatch-v0.8.0.apk`，注入 SaGEKI 進程自動橋接、遊戲內前景 NFC 讀卡，並內建 **Lunatic / Re:Master 白譜協作接力修補**）
+3. **PC 測試模擬器與有線轉發橋**（`tools/mageki_bridge_pc.py`，可透過區網或 ADB 實測 SaGEKI）
 
 ---
 
 ## 專案目錄結構
 
 ```text
-sageki-rainbow-io-research/
+.
 ├── README.md
-├── .github/workflows/build-android.yml    # GitHub Actions 自動編譯雙 APK 與跑 JUnit 測試
+├── .github/workflows/build-android.yml    # GitHub Actions (正式 Tag 自動打包發佈 Release)
 ├── docs/
 │   ├── 01-architecture-analysis.md        # SaGEKI APK 與 Rainbow 手台架構分析
 │   ├── 02-rainbow-io4-protocol.md         # Rainbow IO4 USB HID 封包格式與 18ch LED 定義
@@ -33,71 +34,52 @@ sageki-rainbow-io-research/
 │   ├── test_rainbow_io4.py                # IO4 封包單元測試
 │   └── test_mageki_protocol.py            # Mageki 編解碼與本機 TCP/UDP Loopback 整合測試
 └── android/
-    ├── io4-mageki-core/                   # 共享 Kotlin 核心 (USB IO4 + Mageki + Unit Tests)
-    ├── app-bridge/                        # Phase 2：獨立前景服務橋接 App (免改 APK)
-    └── xposed-npatch-module/              # Phase 3：純 Kotlin NPatch / LSPosed API 102 模組
+    ├── io4-mageki-core/                   # 共享 Kotlin 核心 (USB IO4 / ONTROLLER + Mageki + NFC 解析)
+    ├── app-bridge/                        # 獨立前景服務橋接 App (免改 APK)
+    └── xposed-npatch-module/              # NPatch / LSPosed API 102 模組 + 白譜原生修補 Hook
 ```
 
 ---
 
-## 1. 立即用 PC 測試 SaGEKI 連線（Phase 1）
+## 1. 直接下載正式版 APK
 
-### 跑單元測試與本機 TCP/UDP Loopback 整合測試
+前往本專案的 **GitHub Releases** 頁面下載已簽章的 `v0.8.0` APK：
+- **獨立橋接版**：`SaGEKI-Rainbow-Bridge-v0.8.0.apk`（`app.SaGEKI.RainbowBridge`）
+- **NPatch / LSPosed 模組版**：`SaGEKI-Rainbow-NPatch-v0.8.0.apk`（`io.sageki.rainbow.xposed`）
+
+---
+
+## 2. 手機端使用方式
+
+### 方式 A：獨立橋接 App（`app.SaGEKI.RainbowBridge`，免改遊戲 APK）
+1. 安裝 `SaGEKI-Rainbow-Bridge-v0.8.0.apk`，透過 OTG 接上手台（建議使用帶 PD 供電的 Type-C Hub 避免燈效造成 OTG 掉電）。
+2. 在主畫面「**手台類型 (IO)**」下拉選單選擇控制器：
+   - **Rainbow (`0CA3:0021`)**：若尚未切換成 IO4 模式，可點「**Rainbow Manager 手台配置中心**」切換模式、校準搖桿或設定燈條／按鍵燈效。
+   - **ONTROLLER (`0E8F:1216`)**：若尚未切換成 WINUSB 模式，可點「**ONTROLLER 設定中心**」切換模式，並調整全域亮度/模式、燈光測試、搖桿校準、死區與按鍵燈色／鍵位；預設 **`FN1` = `TEST`**、**`FN2` = `COIN / SERVICE`**。
+3. 在橋接 App 內點 **請求 USB 權限 / 掃描手台**，開啟 18 通道燈效回傳與手機／平板 NFC 讀卡（支援直接貼 Aime / FeliCa 卡或背景感應刷卡；若裝有其他 NFC App 跳出選擇窗，可依畫面提示至系統「透過 NFC 啟動」關閉其他 App）。
+4. 填入 20 位 Aime 卡號後開啟「**長按手台 COIN / FN2 鍵模擬刷卡（短按投幣）**」（短按為投幣/Service，長按 0.5 秒模擬刷卡），維持 IP `127.0.0.1` 與 Port `4354`，點 **啟動橋接服務**。
+5. 打開原版 **SaGEKI → 設定 → Mageki**，設為 **TCP**、`127.0.0.1`、`4354` 即可遊玩。
+
+### 方式 B：NPatch / LSPosed 模組（`io.sageki.rainbow.xposed`）
+1. 安裝 `SaGEKI-Rainbow-NPatch-v0.8.0.apk`（若使用 NPatch 內嵌模式，請使用此模組 Patch SaGEKI APK 後安裝；若使用 LSPosed / 管理器模式，將模組作用域勾選 `jp.anontokyo.SaGEKI` 即可）。
+2. 桌面會出現 **SaGEKI Rainbow NPatch** 設定圖示（也可從 NPatch / LSPosed 模組設定點擊開啟）：
+   - 可選擇手台類型（**Rainbow / ONTROLLER**）與開啟內建 **Rainbow Manager / ONTROLLER 設定中心**。
+   - 可開關 18 通道燈效、反轉搖桿、長按 COIN/FN2 模擬刷卡、**遊戲內手機／平板 NFC 讀卡**（支援 Aime / FeliCa，前景獨佔不彈窗）與 **Lunatic / Re:Master 協作接力修復**。
+   - 在設定頁直接貼上 Aime 卡即可自動帶入 20 位卡號。
+3. 設定完成後點 **「儲存並啟動 SaGEKI」**，在遊戲內將 Mageki 設為 **TCP**、`127.0.0.1`、`4354` 並允許 USB 權限即可遊玩（不需再另外開啟獨立背景橋接 App）。
+4. 切回模組設定畫面可於「即時狀態」看到 **`白譜修補: ready hooks=5/5 ...`** 確認原生 Hook 運作狀態。
+
+---
+
+## 3. 自行編譯與本地測試
+
+### 本地執行 PC 測試與單元測試
 ```powershell
 python -m unittest discover -s tests -v
 ```
+- `python -m tools.mageki_bridge_pc --mode tcp --host 0.0.0.0 --port 4354 --simulate`：PC 端模擬手台連線測試
+- `python -m tools.mageki_bridge_pc --mode tcp --host 0.0.0.0 --port 4354 --hid`：Windows 使用內建純 Python `ctypes` Win32 HID 驅動（[tools/win_hid.py](tools/win_hid.py)）連接 Rainbow 實機
 
-### 用 PC 模擬手台對手機上的 SaGEKI 測試（免裝額外套件）
-1. 在手機的 **SaGEKI 設定 → Mageki**：
-   - 模式選 **TCP**（或 UDP）
-   - Host 填你電腦的區網 IP（或在 USB 除錯下執行 `adb reverse tcp:4354 tcp:4354` 後填 `127.0.0.1`）
-   - Port 填 `4354`
-2. 在電腦執行模擬器：
-```powershell
-python -m tools.mageki_bridge_pc --mode tcp --host 0.0.0.0 --port 4354 --simulate
-```
-連線成功後會看到模擬器開始左右掃動搖桿與脈衝按鍵，同時印出 SaGEKI 回傳的 `SetLed`（18 通道）封包。
-
-### 用實體手台在 PC 端直接測試 SaGEKI（Windows 免裝任何額外套件／DLL）
-Windows 版已內建純 Python `ctypes` Win32 HID 驅動（[win_hid.py](file:///C:/Users/wayne/.gemini/antigravity/scratch/sageki-rainbow-io-research/tools/win_hid.py)），**不需安裝 `hidapi.dll` 或額外 pip 套件**。把切換成 IO4 模式的 Rainbow-ONGEKI-2 插上電腦後即可執行：
-```powershell
-python -m tools.mageki_bridge_pc --mode tcp --host 0.0.0.0 --port 4354 --hid
-```
-若要將手台背面的 **`COIN` / `SERVICE` 鍵**或電腦鍵盤 **`Enter`** 映射成 Aime 刷卡（需填入 SaGEKI 卡片設定內的 20 位卡號）：
-```powershell
-python -m tools.mageki_bridge_pc --mode tcp --host 0.0.0.0 --port 4354 --hid --aime-code 01234567890123456789
-```
-若需單獨檢查手台原始按鍵與搖桿封包，可執行：
-```powershell
-python -m tools.mageki_bridge_pc --dump
-```
-
----
-
-## 2. 編譯 Android APK（Phase 2 & Phase 3）
-
-目前這台電腦尚未安裝 JDK 17 與 Android SDK，因此有兩種最快的編譯方式：
-
-1. **用 Android Studio 開啟 `android/`**：
-   - 開啟 `C:\Users\wayne\.gemini\antigravity\scratch\sageki-rainbow-io-research\android`，等待 Gradle 同步完成後即可 Build：
-     - `:app-bridge`（獨立橋接 App，推薦先測這個，**免改原版 SaGEKI APK**）
-     - `:xposed-npatch-module`（給 NPatch `--embed` / `--manager` 或 LSPosed 使用）
-2. **推送至 GitHub 使用雲端編譯**：
-   - 本專案已附帶 [build-android.yml](file:///C:/Users/wayne/.gemini/antigravity/scratch/sageki-rainbow-io-research/.github/workflows/build-android.yml)，推上 GitHub 後會自動執行 `:io4-mageki-core:testDebugUnitTest` 並產出 `app-bridge-debug.apk` 與 `xposed-npatch-module-debug.apk` 供下載。
-
----
-
-## 3. 手機端使用方式
-
-### 方式 A：獨立橋接 App（`app.SaGEKI.RainbowBridge`，推薦優先測試）
-1. 安裝簽名版 `app-bridge-release.apk`（若尚未設定 GitHub Secrets 則為 `app-bridge-debug.apk`），並接上 OTG + 手台（建議使用帶 PD 供電的 Type-C Hub 避免燈效造成 OTG 掉電）。
-2. 在主畫面「**手台類型 (IO)**」下拉選單選擇你的控制器：
-   - **Rainbow (`0CA3:0021`)**：若尚未切換成 IO4 模式，可點「Rainbow Manager 手台配置中心」切換模式、校準搖桿或設定燈條／按鍵燈效（HID Feature Report ID 2）。
-   - **ONTROLLER (`0E8F:1216`)**：若尚未切換成 WINUSB 模式，可點「ONTROLLER 設定中心」切換模式，並提供全域亮度/模式、燈光測試、搖桿校準、死區與按鍵燈色／鍵位設定；預設 **`FN1` = `TEST`**、**`FN2` = `COIN / SERVICE`**。
-3. 在橋接 App 內點 **請求 USB 權限 / 掃描手台** → 填入 20 位 Aime 卡號（開啟「**長按手台 COIN / FN2 鍵模擬刷卡（短按投幣）**」，短按觸發投幣，長按 0.5 秒模擬刷卡）→ IP 預設 `127.0.0.1`（本機 SaGEKI；區網可用 IP 會自動顯示於下方）→ 點 **啟動橋接服務**。
-4. 打開原版 **SaGEKI → 設定 → Mageki**，選 **TCP**、`127.0.0.1`、`4354`，即可直接遊玩。（註：已透過反組譯確認 `SaGEKI 20261028-100608` 的 `RunUdp` 存在固定傳入 `null` 目標位址的 Bug，請使用 **TCP** 模式。）
-
-### 方式 B：NPatch 模組（`xposed-npatch-module`）
-1. 以 NPatch 搭配 `xposed-npatch-module-debug.apk`（`v0.2.0` 起內建 ARM64 IL2CPP Inline Hook，自動修補 **Lunatic / Re:Master 白譜**在 `CollabRelayGameShell.TryBeginNativeDirectoryJoin` / `ApplicationMU3.readCollabRelaySong` 傳入 `0~3` 難度導致無法加入聯機房間的 Bug）修補 SaGEKI（或先做空包測試確認 `SGAuth` 與 `OngekiData` 正常）。
-2. 在 SaGEKI 設定將 Mageki 設為 **TCP**、`127.0.0.1`、`4354`。
-3. 進入遊戲時模組會自動接管 USB、啟動本機橋接、屏蔽手台複合鍵盤介面產生的系統按鍵干擾，並在 `libil2cpp.so` 載入後安裝白譜修補 Hook（可用 `adb logcat -s SagekiLunaticFix` 確認 Hook 啟用與難度修正紀錄）。
+### 本地或雲端編譯 Android APK
+- 使用 Android Studio 開啟 `android/` 目錄，即可同步並編譯 `:app-bridge` 與 `:xposed-npatch-module`。
+- 本專案 [`.github/workflows/build-android.yml`](.github/workflows/build-android.yml) 僅在推送正式版本標籤（如 `v0.8.0`）或手動執行 `workflow_dispatch` 時觸發編譯與發佈 Release，並自動清理過往舊測試紀錄。
