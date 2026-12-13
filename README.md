@@ -2,8 +2,7 @@
 
 GitHub：https://github.com/hsuweien/sageki-rainbow-bridge  
 Releases 下載：https://github.com/hsuweien/sageki-rainbow-bridge/releases  
-安裝指南（PDF，10 頁）：[SaGEKI-Rainbow-Install-Guide-v0.8.3.pdf](docs/SaGEKI-Rainbow-Install-Guide-v0.8.3.pdf)  
-NPatch 版使用說明書（PDF，7 頁）：[SaGEKI-Rainbow-NPatch-Manual-v0.8.3.pdf](docs/SaGEKI-Rainbow-NPatch-Manual-v0.8.3.pdf)
+NPatch 版安裝與使用說明書（PDF，7 頁）：[SaGEKI-Rainbow-NPatch-Manual-v0.8.3.pdf](docs/SaGEKI-Rainbow-NPatch-Manual-v0.8.3.pdf)
 
 本專案讓 **Rainbow-ONGEKI-2（IO4 韌體模式）** 與 **DJDAO / Gamo2 ONTROLLER（WINUSB 模式）** 在 **Android** 平台上以原生街機手台方式遊玩 **SaGEKI (`jp.anontokyo.SaGEKI`)**。
 
@@ -26,8 +25,7 @@ NPatch 版使用說明書（PDF，7 頁）：[SaGEKI-Rainbow-NPatch-Manual-v0.8.
 │   ├── 03-mageki-protocol-notes.md        # 已驗證的 Mageki TCP/UDP Wire Protocol 規格
 │   ├── 04-android-design-options.md       # 方案對比與共享核心設計
 │   ├── 05-kanadedx-oniimai-reference.md   # 取材自 KanadeDX-Oniimai 的設計精華與取捨
-│   ├── SaGEKI-Rainbow-Install-Guide-v0.8.3.pdf   # 安裝指南 PDF（雙版本安裝與 NPatch 打包步驟）
-│   └── SaGEKI-Rainbow-NPatch-Manual-v0.8.3.pdf   # NPatch 版本完整使用說明書 PDF
+│   └── SaGEKI-Rainbow-NPatch-Manual-v0.8.3.pdf   # NPatch 版本安裝與使用說明書 PDF
 ├── tools/
 │   ├── rainbow_io4.py                     # Rainbow IO4 HID 編解碼器
 │   ├── win_hid.py                         # Windows 零依賴原生 Win32 HID 驅動 (ctypes)
@@ -57,8 +55,7 @@ NPatch 版使用說明書（PDF，7 頁）：[SaGEKI-Rainbow-NPatch-Manual-v0.8.
 
 | 說明書 | 適用對象／內容重點 | 線上預覽 | 直接下載 |
 | :--- | :--- | :--- | :--- |
-| **雙版本圖文安裝指南**（10 頁） | 新手入門、NPatch 管理器安裝與打包步驟、`Bridge` / `NPatch` 對比 | [docs/SaGEKI-Rainbow-Install-Guide-v0.8.3.pdf](docs/SaGEKI-Rainbow-Install-Guide-v0.8.3.pdf) | [下載 PDF](https://github.com/hsuweien/sageki-rainbow-bridge/raw/main/docs/SaGEKI-Rainbow-Install-Guide-v0.8.3.pdf) |
-| **NPatch 版完整使用說明書**（7 頁） | `SaGEKI Rainbow NPatch` 全介面按鈕、狀態判讀、手台配置中心、前景 NFC 刷卡與 FAQ | [docs/SaGEKI-Rainbow-NPatch-Manual-v0.8.3.pdf](docs/SaGEKI-Rainbow-NPatch-Manual-v0.8.3.pdf) | [下載 PDF](https://github.com/hsuweien/sageki-rainbow-bridge/raw/main/docs/SaGEKI-Rainbow-NPatch-Manual-v0.8.3.pdf) |
+| **NPatch 版安裝與使用說明書**（7 頁） | NPatch / LSPosed 安裝流程、`SaGEKI Rainbow NPatch` 全介面按鈕、狀態判讀、手台配置中心、前景 NFC 刷卡與 FAQ | [docs/SaGEKI-Rainbow-NPatch-Manual-v0.8.3.pdf](docs/SaGEKI-Rainbow-NPatch-Manual-v0.8.3.pdf) | [下載 PDF](https://github.com/hsuweien/sageki-rainbow-bridge/raw/main/docs/SaGEKI-Rainbow-NPatch-Manual-v0.8.3.pdf) |
 
 ---
 
@@ -74,7 +71,7 @@ NPatch 版使用說明書（PDF，7 頁）：[SaGEKI-Rainbow-NPatch-Manual-v0.8.
 5. 打開原版 **SaGEKI → 設定 → Mageki**，設為 **TCP**、`127.0.0.1`、`4354` 即可遊玩。
 
 ### 方式 B：NPatch / LSPosed 模組（`io.sageki.rainbow.xposed`）
-> 詳細圖文教學請見：[NPatch 版本完整使用說明書 (PDF)](docs/SaGEKI-Rainbow-NPatch-Manual-v0.8.3.pdf) ／ [圖文安裝指南 (PDF)](docs/SaGEKI-Rainbow-Install-Guide-v0.8.3.pdf)
+> 詳細圖文教學請見：[NPatch 版本安裝與使用說明書 (PDF)](docs/SaGEKI-Rainbow-NPatch-Manual-v0.8.3.pdf)
 
 1. 安裝 `SaGEKI-Rainbow-NPatch-v0.8.3.apk`（若使用 NPatch 內嵌模式，請使用此模組 Patch SaGEKI APK 後安裝；若使用 LSPosed / 管理器模式，將模組作用域勾選 `jp.anontokyo.SaGEKI` 即可）。
 2. 桌面會出現 **SaGEKI Rainbow NPatch** 設定圖示（也可從 NPatch / LSPosed 模組設定點擊開啟）：
