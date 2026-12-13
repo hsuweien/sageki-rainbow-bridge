@@ -586,7 +586,10 @@ void* getNativeMethodPointer(const MethodInfo* method) {
 }
 
 bool hookMethod(void* fnPtr, void* proxyPtr, void** origPtr, const char* label) {
-    if (!fnPtr) return false;
+    if (!fnPtr || (reinterpret_cast<uintptr_t>(fnPtr) & 3u) != 0) {
+        LOGW("Invalid fnPtr for %s: %p", label, fnPtr);
+        return false;
+    }
     void* stub = g_sh.hook_func_addr(fnPtr, proxyPtr, origPtr);
     if (stub != nullptr) {
         LOGI("Hooked %s @ %p", label, fnPtr);
@@ -705,16 +708,42 @@ void* installerThread(void*) {
         return nullptr;
     }
 
-    setStatusPhase("wait_domain");
-    Il2CppDomain* domain = nullptr;
-    for (int i = 0; i < 240; ++i) {
-        domain = g_api.domain_get();
-        if (domain) break;
-        usleep(250000);
+    // Safely poll s_Assemblies before calling il2cpp_domain_get() or thread_attach(),
+    // because in IL2CPP v39 il2cpp_domain_get() crashes if invoked prior to il2cpp_init()
+    // completing, whereas il2cpp_domain_get_assemblies() only reads the static vector.
+    setStatusPhase("wait_assemblies");
+    const Il2CppImage* assemblyCSharp = nullptr;
+    const Il2CppImage* patchesRuntime = nullptr;
+    size_t prevAsmCount = 0;
+    for (int i = 0; i < 120; ++i) {
+        size_t asmCount = 0;
+        const Il2CppAssembly** assemblies = g_api.domain_get_assemblies(nullptr, &asmCount);
+        bool stable = (assemblies != nullptr && asmCount > 0 && asmCount == prevAsmCount);
+        prevAsmCount = asmCount;
+        if (stable) {
+            assemblyCSharp = findImage(nullptr, "Assembly-CSharp");
+            patchesRuntime = findImage(nullptr, "SaGEKI.Patches.Runtime");
+            if (assemblyCSharp && patchesRuntime) {
+                break;
+            }
+        }
+        usleep(500000);
     }
+
+    if (!assemblyCSharp || !patchesRuntime) {
+        LOGE("Timed out waiting for managed images (Assembly-CSharp=%p, SaGEKI.Patches.Runtime=%p)",
+             assemblyCSharp, patchesRuntime);
+        setStatusPhase("err:timeout_images");
+        return nullptr;
+    }
+
+    setStatusPhase("wait_settle");
+    usleep(1500000);
+
+    Il2CppDomain* domain = g_api.domain_get();
     if (!domain) {
-        LOGE("Timed out waiting for Il2CppDomain");
-        setStatusPhase("err:timeout_domain");
+        LOGE("Il2CppDomain is null after settle");
+        setStatusPhase("err:no_domain");
         return nullptr;
     }
 
@@ -722,24 +751,6 @@ void* installerThread(void*) {
     if (!thread) {
         LOGE("il2cpp_thread_attach failed");
         setStatusPhase("err:thread_attach");
-        return nullptr;
-    }
-
-    setStatusPhase("wait_images");
-    const Il2CppImage* assemblyCSharp = nullptr;
-    const Il2CppImage* patchesRuntime = nullptr;
-    for (int i = 0; i < 240; ++i) {
-        if (!assemblyCSharp) assemblyCSharp = findImage(domain, "Assembly-CSharp");
-        if (!patchesRuntime) patchesRuntime = findImage(domain, "SaGEKI.Patches.Runtime");
-        if (assemblyCSharp && patchesRuntime) break;
-        usleep(250000);
-    }
-
-    if (!assemblyCSharp || !patchesRuntime) {
-        LOGE("Timed out waiting for managed images (Assembly-CSharp=%p, SaGEKI.Patches.Runtime=%p)",
-             assemblyCSharp, patchesRuntime);
-        setStatusPhase("err:timeout_images");
-        g_api.thread_detach(thread);
         return nullptr;
     }
 

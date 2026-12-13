@@ -11,8 +11,8 @@ android {
         applicationId = "io.sageki.rainbow.xposed"
         minSdk = 28
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.7.7"
+        versionCode = 18
+        versionName = "0.7.8"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
