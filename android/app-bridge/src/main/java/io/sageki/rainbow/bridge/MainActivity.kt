@@ -28,12 +28,15 @@ import android.view.WindowManager
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.RadioButton
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.app.ActivityCompat
@@ -55,6 +58,7 @@ import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var switchBridgeService: SwitchCompat
     private lateinit var spinnerController: Spinner
     private lateinit var btnOpenManager: Button
     private lateinit var radioTcp: RadioButton
@@ -65,8 +69,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchInvertLever: SwitchCompat
     private lateinit var switchCardButton: SwitchCompat
     private lateinit var switchPhoneNfc: SwitchCompat
-    private lateinit var txtNfcConflict: TextView
-    private lateinit var btnDismissNfcConflict: Button
     private lateinit var btnNfcSettings: Button
     private lateinit var switchKeepScreenOn: SwitchCompat
     private lateinit var editAimeCode: EditText
@@ -79,6 +81,7 @@ class MainActivity : AppCompatActivity() {
     private var serviceBound = false
     private var receiverRegistered = false
     private var hotplugReceiverRegistered = false
+    private var syncingBridgeSwitch = false
     private var lastSyncedReaderCode: String = ""
     private var nfcAdapter: NfcAdapter? = null
     private var nfcReaderEnabled = false
@@ -178,6 +181,7 @@ class MainActivity : AppCompatActivity() {
             windowInsets
         }
 
+        switchBridgeService = findViewById(R.id.switchBridgeService)
         spinnerController = findViewById(R.id.spinnerController)
         btnOpenManager = findViewById(R.id.btnOpenManager)
         radioTcp = findViewById(R.id.radioTcp)
@@ -188,8 +192,6 @@ class MainActivity : AppCompatActivity() {
         switchInvertLever = findViewById(R.id.switchInvertLever)
         switchCardButton = findViewById(R.id.switchCardButton)
         switchPhoneNfc = findViewById(R.id.switchPhoneNfc)
-        txtNfcConflict = findViewById(R.id.txtNfcConflict)
-        btnDismissNfcConflict = findViewById(R.id.btnDismissNfcConflict)
         btnNfcSettings = findViewById(R.id.btnNfcSettings)
         switchKeepScreenOn = findViewById(R.id.switchKeepScreenOn)
         editAimeCode = findViewById(R.id.editAimeCode)
@@ -215,23 +217,31 @@ class MainActivity : AppCompatActivity() {
         if (nfcAdapter == null) {
             switchPhoneNfc.isChecked = false
             switchPhoneNfc.isEnabled = false
+            btnNfcSettings.visibility = View.GONE
+        } else {
+            btnNfcSettings.visibility = View.VISIBLE
         }
         updateControllerUi()
-        refreshNfcGuidanceUi()
         refreshLocalIps()
         requestNotificationPermissionIfNeeded()
 
-        btnDismissNfcConflict.setOnClickListener {
-            dismissCurrentNfcConflicts()
-        }
         btnNfcSettings.setOnClickListener {
             openSystemNfcSettings()
+        }
+
+        switchBridgeService.setOnCheckedChangeListener { _, isChecked ->
+            if (syncingBridgeSwitch) return@setOnCheckedChangeListener
+            if (isChecked) {
+                savePrefs()
+                startBridgeService()
+            } else {
+                stopBridgeService()
+            }
         }
 
         switchPhoneNfc.setOnCheckedChangeListener { _, isChecked ->
             savePrefs()
             updateNfcReaderMode()
-            refreshNfcGuidanceUi()
             if (latestSnapshot.running) {
                 startService(
                     Intent(this, BridgeForegroundService::class.java).apply {
@@ -241,6 +251,9 @@ class MainActivity : AppCompatActivity() {
                 )
             }
             renderSnapshot(latestSnapshot)
+            if (isChecked && nfcAdapter != null && !isNfcPromptSuppressed()) {
+                showNfcGuidanceDialog()
+            }
         }
 
         spinnerController.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -287,18 +300,6 @@ class MainActivity : AppCompatActivity() {
             }
             startActivity(Intent(this, target))
         }
-        findViewById<Button>(R.id.btnStart).setOnClickListener {
-            savePrefs()
-            startBridgeService()
-        }
-        findViewById<Button>(R.id.btnStop).setOnClickListener {
-            stopBridgeService()
-        }
-        findViewById<Button>(R.id.btnLaunchSageki).setOnClickListener {
-            savePrefs()
-            startBridgeService()
-            launchSageki()
-        }
     }
 
     override fun onStart() {
@@ -317,7 +318,6 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         updateNfcReaderMode()
-        refreshNfcGuidanceUi()
         renderSnapshot(latestSnapshot)
     }
 
@@ -373,22 +373,6 @@ class MainActivity : AppCompatActivity() {
             putExtra(BridgeForegroundService.EXTRA_PHONE_NFC_ENABLED, switchPhoneNfc.isChecked && nfcAdapter != null)
         }
         ContextCompat.startForegroundService(this, intent)
-    }
-
-    private fun launchSageki() {
-        val launchIntent = packageManager.getLaunchIntentForPackage(TARGET_PACKAGE)
-        if (launchIntent == null) {
-            lastUsbUiNote = "已啟動橋接服務，但本機未安裝 $TARGET_PACKAGE"
-            renderSnapshot(latestSnapshot)
-            return
-        }
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching {
-            startActivity(launchIntent)
-        }.onFailure { t ->
-            lastUsbUiNote = "已啟動橋接服務，但無法開啟 SaGEKI (${t.message ?: t.javaClass.simpleName})"
-            renderSnapshot(latestSnapshot)
-        }
     }
 
     private fun stopBridgeService() {
@@ -517,6 +501,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderSnapshot(snap: BridgeSnapshot) {
         latestSnapshot = snap
+        if (switchBridgeService.isChecked != snap.running) {
+            syncingBridgeSwitch = true
+            try {
+                switchBridgeService.isChecked = snap.running
+            } finally {
+                syncingBridgeSwitch = false
+            }
+        }
         val nfcAdapterNow = nfcAdapter
         val nfcStatusLine = when {
             nfcAdapterNow == null -> null
@@ -589,7 +581,7 @@ class MainActivity : AppCompatActivity() {
         switchLed.isChecked = prefs.getBoolean("led", true)
         switchInvertLever.isChecked = prefs.getBoolean("invert_lever", false)
         switchCardButton.isChecked = prefs.getBoolean("card_button", true)
-        switchPhoneNfc.isChecked = prefs.getBoolean("phone_nfc", nfcAdapter != null)
+        switchPhoneNfc.isChecked = prefs.getBoolean("phone_nfc", false)
         val keepScreen = prefs.getBoolean("keep_screen_on", false)
         switchKeepScreenOn.isChecked = keepScreen
         applyKeepScreenOn(keepScreen)
@@ -692,36 +684,58 @@ class MainActivity : AppCompatActivity() {
             .distinctBy { it.first }
     }
 
-    private fun refreshNfcGuidanceUi() {
-        if (nfcAdapter == null || !switchPhoneNfc.isChecked) {
-            txtNfcConflict.visibility = View.GONE
-            btnDismissNfcConflict.visibility = View.GONE
-            btnNfcSettings.visibility = View.GONE
-            return
-        }
-        btnNfcSettings.visibility = View.VISIBLE
-        val prefs = getSharedPreferences("rainbow_bridge_prefs", MODE_PRIVATE)
-        val dismissed = prefs.getStringSet(PREF_DISMISSED_NFC_CONFLICT_PKGS, emptySet()).orEmpty()
-        val unacknowledged = findConflictingNfcApps().filter { (pkg, _) -> pkg !in dismissed }
-        if (unacknowledged.isEmpty()) {
-            txtNfcConflict.visibility = View.GONE
-            btnDismissNfcConflict.visibility = View.GONE
-        } else {
-            val labels = unacknowledged.joinToString("、") { it.second }
-            txtNfcConflict.text = "提示：偵測到其他 NFC 讀卡 App（$labels）。若背景刷卡跳出 App 選擇窗，請點下方「開啟系統 NFC 設定」→「透過 NFC 啟動」將其關閉；若已關閉請點「已關閉，不再提醒」。"
-            txtNfcConflict.visibility = View.VISIBLE
-            btnDismissNfcConflict.visibility = View.VISIBLE
-        }
-    }
+    private fun isNfcPromptSuppressed(): Boolean =
+        getSharedPreferences("rainbow_bridge_prefs", MODE_PRIVATE)
+            .getBoolean(PREF_SUPPRESS_NFC_DIALOG, false)
 
-    private fun dismissCurrentNfcConflicts() {
-        val prefs = getSharedPreferences("rainbow_bridge_prefs", MODE_PRIVATE)
-        val updated = prefs.getStringSet(PREF_DISMISSED_NFC_CONFLICT_PKGS, emptySet()).orEmpty().toMutableSet()
-        for ((pkg, _) in findConflictingNfcApps()) {
-            updated.add(pkg)
+    private fun showNfcGuidanceDialog() {
+        val conflicting = findConflictingNfcApps()
+        val conflictLine = if (conflicting.isNotEmpty()) {
+            val labels = conflicting.joinToString("、") { it.second }
+            "\n\n偵測到本機同時安裝了其他 NFC 讀卡 App：$labels"
+        } else {
+            ""
         }
-        prefs.edit().putStringSet(PREF_DISMISSED_NFC_CONFLICT_PKGS, updated).apply()
-        refreshNfcGuidanceUi()
+        val density = resources.displayMetrics.density
+        val pad = (16f * density).roundToInt()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, (10f * density).roundToInt(), pad, 0)
+        }
+        val msgView = TextView(this).apply {
+            textSize = 14f
+            setLineSpacing(0f, 1.25f)
+            text = "Android 系統權限限制，一般 App 無法偵測您是否已在系統設定關閉其他讀卡 App，也無法自動幫您關閉。\n\n" +
+                "若在遊玩 SaGEKI 時背景感應卡片跳出「選擇應用程式」視窗，請點「前往系統 NFC 設定」→「透過 NFC 啟動」，將其他讀卡 App 關閉、只保留 SaGEKI Rainbow Bridge 開啟即可。$conflictLine"
+        }
+        val checkBox = CheckBox(this).apply {
+            text = "不再顯示此提示"
+            setPadding(0, (10f * density).roundToInt(), 0, 0)
+        }
+        container.addView(msgView)
+        container.addView(checkBox)
+
+        fun persistSuppressionIfChecked() {
+            if (checkBox.isChecked) {
+                getSharedPreferences("rainbow_bridge_prefs", MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(PREF_SUPPRESS_NFC_DIALOG, true)
+                    .apply()
+            }
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("手機 NFC 讀卡提醒")
+            .setView(container)
+            .setCancelable(false)
+            .setPositiveButton("知道了") { _, _ ->
+                persistSuppressionIfChecked()
+            }
+            .setNeutralButton("前往系統 NFC 設定") { _, _ ->
+                persistSuppressionIfChecked()
+                openSystemNfcSettings()
+            }
+            .show()
     }
 
     private fun openSystemNfcSettings() {
@@ -810,7 +824,6 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val ACTION_USB_PERMISSION = "app.SaGEKI.RainbowBridge.USB_PERMISSION"
-        private const val PREF_DISMISSED_NFC_CONFLICT_PKGS = "dismissed_nfc_conflict_pkgs"
-        private const val TARGET_PACKAGE = "jp.anontokyo.SaGEKI"
+        private const val PREF_SUPPRESS_NFC_DIALOG = "suppress_nfc_guidance_dialog"
     }
 }
