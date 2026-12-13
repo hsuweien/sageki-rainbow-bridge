@@ -294,6 +294,11 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnStop).setOnClickListener {
             stopBridgeService()
         }
+        findViewById<Button>(R.id.btnLaunchSageki).setOnClickListener {
+            savePrefs()
+            startBridgeService()
+            launchSageki()
+        }
     }
 
     override fun onStart() {
@@ -368,6 +373,22 @@ class MainActivity : AppCompatActivity() {
             putExtra(BridgeForegroundService.EXTRA_PHONE_NFC_ENABLED, switchPhoneNfc.isChecked && nfcAdapter != null)
         }
         ContextCompat.startForegroundService(this, intent)
+    }
+
+    private fun launchSageki() {
+        val launchIntent = packageManager.getLaunchIntentForPackage(TARGET_PACKAGE)
+        if (launchIntent == null) {
+            lastUsbUiNote = "已啟動橋接服務，但本機未安裝 $TARGET_PACKAGE"
+            renderSnapshot(latestSnapshot)
+            return
+        }
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching {
+            startActivity(launchIntent)
+        }.onFailure { t ->
+            lastUsbUiNote = "已啟動橋接服務，但無法開啟 SaGEKI (${t.message ?: t.javaClass.simpleName})"
+            renderSnapshot(latestSnapshot)
+        }
     }
 
     private fun stopBridgeService() {
@@ -790,5 +811,6 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val ACTION_USB_PERMISSION = "app.SaGEKI.RainbowBridge.USB_PERMISSION"
         private const val PREF_DISMISSED_NFC_CONFLICT_PKGS = "dismissed_nfc_conflict_pkgs"
+        private const val TARGET_PACKAGE = "jp.anontokyo.SaGEKI"
     }
 }

@@ -75,6 +75,7 @@
     </application>
 
     <queries>
+        <package android:name="jp.anontokyo.SaGEKI" />
         <intent>
             <action android:name="android.nfc.action.TECH_DISCOVERED" />
         </intent>
