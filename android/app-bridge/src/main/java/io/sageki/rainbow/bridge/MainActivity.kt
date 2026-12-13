@@ -78,10 +78,12 @@ class MainActivity : AppCompatActivity() {
     private var bridgeService: BridgeForegroundService? = null
     private var serviceBound = false
     private var receiverRegistered = false
+    private var hotplugReceiverRegistered = false
     private var lastSyncedReaderCode: String = ""
     private var nfcAdapter: NfcAdapter? = null
     private var nfcReaderEnabled = false
     private var lastNfcUiNote: String = ""
+    private var lastUsbUiNote: String = ""
     private var lastNfcTagKey: String = ""
     private var lastNfcTagAtMs: Long = 0L
     private var latestSnapshot = BridgeSnapshot()
@@ -139,9 +141,20 @@ class MainActivity : AppCompatActivity() {
                     action = BridgeForegroundService.ACTION_NOTIFY_USB_READY
                 }
                 startService(notifyIntent)
-                txtStatus.text = "狀態：已取得 USB 權限"
+                lastUsbUiNote = "已取得 USB 權限"
             } else {
-                txtStatus.text = "狀態：使用者拒絕 USB 權限"
+                lastUsbUiNote = "使用者拒絕 USB 權限"
+            }
+            renderSnapshot(latestSnapshot)
+        }
+    }
+
+    private val usbHotplugReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED ||
+                intent.action == UsbManager.ACTION_USB_DEVICE_DETACHED
+            ) {
+                renderSnapshot(latestSnapshot)
             }
         }
     }
@@ -234,6 +247,7 @@ class MainActivity : AppCompatActivity() {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                 updateControllerUi()
                 savePrefs()
+                renderSnapshot(latestSnapshot)
             }
 
             override fun onNothingSelected(parent: AdapterView<*>?) {}
@@ -252,6 +266,17 @@ class MainActivity : AppCompatActivity() {
         )
         receiverRegistered = true
 
+        ContextCompat.registerReceiver(
+            this,
+            usbHotplugReceiver,
+            IntentFilter().apply {
+                addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+                addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+            },
+            ContextCompat.RECEIVER_EXPORTED,
+        )
+        hotplugReceiverRegistered = true
+
         findViewById<Button>(R.id.btnRequestUsb).setOnClickListener {
             requestSelectedControllerUsbPermission()
         }
@@ -261,20 +286,6 @@ class MainActivity : AppCompatActivity() {
                 ControllerType.ONTROLLER -> OntrollerOptionsActivity::class.java
             }
             startActivity(Intent(this, target))
-        }
-        findViewById<Button>(R.id.btnScanCard).setOnClickListener {
-            val code = editAimeCode.text.toString().trim()
-            if (MagekiProtocol.parseAimeAccessCode(code) == null) {
-                txtStatus.text = "狀態：請先輸入正確的 20 位 Aime 卡號"
-            } else {
-                savePrefs()
-                startService(
-                    Intent(this, BridgeForegroundService::class.java).apply {
-                        action = BridgeForegroundService.ACTION_MANUAL_SCAN
-                        putExtra(BridgeForegroundService.EXTRA_AIME_CODE, code)
-                    },
-                )
-            }
         }
         findViewById<Button>(R.id.btnStart).setOnClickListener {
             savePrefs()
@@ -327,6 +338,10 @@ class MainActivity : AppCompatActivity() {
         if (receiverRegistered) {
             unregisterReceiver(usbPermissionReceiver)
             receiverRegistered = false
+        }
+        if (hotplugReceiverRegistered) {
+            unregisterReceiver(usbHotplugReceiver)
+            hotplugReceiverRegistered = false
         }
         super.onDestroy()
     }
@@ -385,6 +400,7 @@ class MainActivity : AppCompatActivity() {
             ControllerType.RAINBOW -> requestRainbowUsbPermission(usbManager)
             ControllerType.ONTROLLER -> requestOntrollerUsbPermission(usbManager)
         }
+        renderSnapshot(latestSnapshot)
     }
 
     private fun requestRainbowUsbPermission(usbManager: UsbManager) {
@@ -393,10 +409,10 @@ class MainActivity : AppCompatActivity() {
             val anyRainbow = UsbIo4Transport.findAnyRainbowVendorDevices(usbManager)
             if (anyRainbow.isNotEmpty()) {
                 val dev = anyRainbow.first()
-                txtStatus.text = "狀態：偵測到非 IO4 模式之 Rainbow 裝置 (PID=0x${dev.productId.toString(16)})\n請點下方「Rainbow Manager 手台配置中心」切換為 IO4 模式。"
+                lastUsbUiNote = "偵測到非 IO4 模式之 Rainbow 裝置 (PID=0x${dev.productId.toString(16)})，請用 Rainbow Manager 切換為 IO4 模式"
                 requestUsbPermissionPrompt(usbManager, dev)
             } else {
-                txtStatus.text = "狀態：未偵測到 Rainbow IO4 (VID 0x0CA3, PID 0x0021)\n請確認手台已接上 OTG。"
+                lastUsbUiNote = "未偵測到 Rainbow IO4 (0CA3:0021)，請確認手台已接上 OTG"
             }
             return
         }
@@ -409,10 +425,10 @@ class MainActivity : AppCompatActivity() {
             val anyOntroller = UsbOntrollerTransport.findAnyOntrollerDevices(usbManager)
             if (anyOntroller.isNotEmpty()) {
                 val dev = anyOntroller.first()
-                txtStatus.text = "狀態：偵測到非 WINUSB 模式之 ONTROLLER (PID=0x${dev.productId.toString(16)})\n請先在「ONTROLLER 設定中心」切換為 WINUSB 模式。"
+                lastUsbUiNote = "偵測到非 WINUSB 模式之 ONTROLLER (PID=0x${dev.productId.toString(16)})，請先在 ONTROLLER 設定中心切換為 WINUSB 模式"
                 requestUsbPermissionPrompt(usbManager, dev)
             } else {
-                txtStatus.text = "狀態：未偵測到 ONTROLLER (VID 0x0E8F, PID 0x1216)\n請確認手台已接上 OTG 並切換為 WINUSB 模式。"
+                lastUsbUiNote = "未偵測到 ONTROLLER (0E8F:1216)，請確認手台已接上 OTG 並切換為 WINUSB 模式"
             }
             return
         }
@@ -421,14 +437,50 @@ class MainActivity : AppCompatActivity() {
 
     private fun grantOrRequestUsbPermission(usbManager: UsbManager, dev: UsbDevice) {
         if (usbManager.hasPermission(dev)) {
-            txtStatus.text = "狀態：已擁有 USB 權限 (${dev.deviceName})"
+            lastUsbUiNote = "已擁有 USB 權限 (${dev.productName ?: dev.deviceName})"
             val notifyIntent = Intent(this, BridgeForegroundService::class.java).apply {
                 action = BridgeForegroundService.ACTION_NOTIFY_USB_READY
             }
             startService(notifyIntent)
             return
         }
+        lastUsbUiNote = "已請求 USB 權限，請於系統彈窗點擊確定"
         requestUsbPermissionPrompt(usbManager, dev)
+    }
+
+    private fun describeDetectedController(): String {
+        val usbManager = getSystemService(UsbManager::class.java)
+        return when (selectedControllerType()) {
+            ControllerType.RAINBOW -> {
+                val devs = UsbIo4Transport.findRainbowDevices(usbManager)
+                val any = UsbIo4Transport.findAnyRainbowVendorDevices(usbManager)
+                when {
+                    devs.isNotEmpty() -> {
+                        val d = devs.first()
+                        val perm = if (usbManager.hasPermission(d)) "已授權" else "待授權"
+                        "Rainbow IO4 (${d.productName ?: d.deviceName}) [$perm]"
+                    }
+
+                    any.isNotEmpty() -> "Rainbow 非 IO4 模式 (PID=0x${any.first().productId.toString(16)})"
+                    else -> "未偵測到 Rainbow"
+                }
+            }
+
+            ControllerType.ONTROLLER -> {
+                val devs = UsbOntrollerTransport.findOntrollerWinUsbDevices(usbManager)
+                val any = UsbOntrollerTransport.findAnyOntrollerDevices(usbManager)
+                when {
+                    devs.isNotEmpty() -> {
+                        val d = devs.first()
+                        val perm = if (usbManager.hasPermission(d)) "已授權" else "待授權"
+                        "ONTROLLER WinUSB (${d.productName ?: d.deviceName}) [$perm]"
+                    }
+
+                    any.isNotEmpty() -> "ONTROLLER 非 WINUSB 模式 (PID=0x${any.first().productId.toString(16)})"
+                    else -> "未偵測到 ONTROLLER"
+                }
+            }
+        }
     }
 
     private fun requestUsbPermissionPrompt(usbManager: UsbManager, dev: UsbDevice) {
@@ -455,14 +507,19 @@ class MainActivity : AppCompatActivity() {
         }
         val statusLines = buildString {
             appendLine("服務運行: ${if (snap.running) "ON" else "OFF"}")
+            appendLine("手台偵測: ${describeDetectedController()}")
             appendLine("USB 裝置: ${if (snap.usbConnected) "已連線 (${snap.deviceName})" else "未連線"}")
             if (nfcStatusLine != null) {
                 appendLine("NFC 讀卡: $nfcStatusLine")
             }
             appendLine("Mageki  : ${if (snap.magekiConnected) "已連線 SaGEKI" else "等待連線"}")
             appendLine("封包計數: IN=${snap.inputPackets} / LED=${snap.ledPackets}")
-            if (!snap.lastError.isNullOrBlank()) {
-                append("訊息    : ${snap.lastError}")
+            val messages = listOfNotNull(
+                lastUsbUiNote.takeIf { it.isNotBlank() },
+                snap.lastError?.takeIf { it.isNotBlank() },
+            )
+            if (messages.isNotEmpty()) {
+                append("訊息    : ${messages.joinToString(" / ")}")
             }
         }
         txtStatus.text = statusLines

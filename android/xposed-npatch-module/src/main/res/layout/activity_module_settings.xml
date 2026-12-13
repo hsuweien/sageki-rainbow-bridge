@@ -24,7 +24,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
             android:alpha="0.78"
-            android:text="Rainbow / ONTROLLER → SaGEKI Mageki (NPatch / LSPosed)  ·  v0.8.0"
+            android:text="Rainbow / ONTROLLER → SaGEKI Mageki (NPatch / LSPosed)  ·  v0.8.1"
             android:textSize="13sp" />
 
         <LinearLayout
@@ -42,10 +42,18 @@
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switchBridgeEnabled"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:checked="true"
+                android:text="啟用內建橋接伺服器（手台／NFC 連線至 SaGEKI）" />
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="6dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
@@ -232,7 +240,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:lineSpacingExtra="3dp"
-                android:text="1. NPatch / LSPosed 模組免開獨立背景橋接 App，會直接注入 SaGEKI (jp.anontokyo.SaGEKI) 執行手台橋接與 Lunatic 協作修復。\n2. 支援手台（可在上方「手台類型」下拉切換）：\n   • Rainbow（0CA3:0021）：透過「Rainbow Manager」切換 IO4 模式與調整設定。\n   • ONTROLLER（0E8F:1216）：透過「ONTROLLER 設定中心」切換 WINUSB 模式與調整設定；預設 FN1 = TEST、FN2 = COIN/SERVICE。\n3. 設定步驟：選擇手台並設定目標（預設 TCP、127.0.0.1、Port 4354，需與 SaGEKI 遊戲內 Mageki 設定一致）→ 點「儲存並啟動 SaGEKI」確保設定帶入（免 Root NPatch 建議由此啟動或按「儲存設定」即時同步）→ 進遊戲後允許 USB 權限即可。\n4. 刷卡與投幣：在此畫面直接將 Aime / Banapassport 實體卡貼近機背即可自動填入 20 位卡號；遊戲內短按 COIN / FN2 為投幣/Service，長按 0.5 秒模擬刷卡。\n5. 遊戲內手機 NFC 讀卡：開啟 NFC 讀卡開關後，在遊戲執行期間直接靠卡即可感應刷卡（支援 Aime / FeliCa），不需切換視窗也不會跳出其他讀卡 App 選擇窗。"
+                android:text="1. NPatch / LSPosed 模組預設會直接注入 SaGEKI (jp.anontokyo.SaGEKI) 執行手台橋接與 Lunatic 協作修復；若只需白譜修補或改用獨立橋接 App，可將「啟用內建橋接伺服器」關閉。\n2. 支援手台（可在上方「手台類型」下拉切換）：\n   • Rainbow（0CA3:0021）：透過「Rainbow Manager」切換 IO4 模式與調整設定。\n   • ONTROLLER（0E8F:1216）：透過「ONTROLLER 設定中心」切換 WINUSB 模式與調整設定；預設 FN1 = TEST、FN2 = COIN/SERVICE。\n3. 設定步驟：選擇手台並設定目標（預設 TCP、127.0.0.1、Port 4354，需與 SaGEKI 遊戲內 Mageki 設定一致）→ 點「儲存並啟動 SaGEKI」確保設定帶入（免 Root NPatch 建議由此啟動或按「儲存設定」即時同步）→ 進遊戲後允許 USB 權限即可。\n4. 刷卡與投幣：在此畫面直接將 Aime / Banapassport 實體卡貼近機背即可自動填入 20 位卡號；遊戲內短按 COIN / FN2 為投幣/Service，長按 0.5 秒模擬刷卡。\n5. 遊戲內手機 NFC 讀卡：開啟內建橋接與 NFC 讀卡開關後，在遊戲執行期間直接靠卡即可感應刷卡（支援 Aime / FeliCa），不需切換視窗也不會跳出其他讀卡 App 選擇窗。"
                 android:textSize="12sp" />
 
             <TextView

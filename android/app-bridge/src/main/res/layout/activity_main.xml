@@ -24,7 +24,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
             android:alpha="0.78"
-            android:text="Rainbow / ONTROLLER → SaGEKI Mageki  ·  v0.8.0"
+            android:text="Rainbow / ONTROLLER → SaGEKI Mageki  ·  v0.8.1"
             android:textSize="13sp" />
 
         <LinearLayout
@@ -199,16 +199,9 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:hint="20位 Aime 卡號 (供長按 COIN 鍵刷卡)"
+                android:hint="20位 Aime 卡號 (供長按 COIN / FN2 鍵刷卡，或直接貼卡讀取)"
                 android:inputType="number"
                 android:maxLength="24" />
-
-            <Button
-                android:id="@+id/btnScanCard"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="手動刷卡 (1秒)" />
         </LinearLayout>
 
         <Button
@@ -216,7 +209,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:text="請求 USB 權限 / 掃描手台" />
+            android:text="請求 USB 權限 / 檢查手台連線" />
 
         <Button
             android:id="@+id/btnOpenManager"
@@ -310,7 +303,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:lineSpacingExtra="3dp"
-                android:text="1. 支援手台（可在上方「手台類型」下拉切換）：\n   • Rainbow（0CA3:0021）：透過「Rainbow Manager」切換 IO4 模式與調整設定。\n   • ONTROLLER（0E8F:1216）：透過「ONTROLLER 設定中心」切換 WINUSB 模式與調整設定；預設 FN1 = TEST、FN2 = COIN/SERVICE。\n2. 連線步驟：接上 OTG → 點「請求 USB 權限 / 掃描手台」並允許 → IP 維持 127.0.0.1（本機 SaGEKI；若給同網段裝置使用可填入上方偵測到的區網 IP）→「啟動橋接服務」。\n3. SaGEKI 設定：將遊戲 Mageki 設為 TCP、位址 127.0.0.1、Port 4354。\n4. 刷卡與投幣：填入 20 位 Aime 卡號後，短按手台 COIN / FN2 鍵為原本投幣/Service 功能，長按 0.5 秒（或點「手動刷卡」）即模擬刷卡；長玩建議將本 App 電池設為「無限制」。\n5. 手機／平板 NFC 讀卡：開啟上方 NFC 讀卡與橋接服務後，可直接貼卡感應讀取 Aime / FeliCa（包含背景運行 SaGEKI 時）。若手機同時裝有其他讀卡 App（如 HINATA Go）導致背景刷卡跳出 App 選擇窗，請進系統「NFC 設定 → 透過 NFC 啟動」將其他讀卡 App 關閉、只保留 SaGEKI Rainbow Bridge 開啟即可。"
+                android:text="1. 支援手台（可在上方「手台類型」下拉切換）：\n   • Rainbow（0CA3:0021）：透過「Rainbow Manager」切換 IO4 模式與調整設定。\n   • ONTROLLER（0E8F:1216）：透過「ONTROLLER 設定中心」切換 WINUSB 模式與調整設定；預設 FN1 = TEST、FN2 = COIN/SERVICE。\n2. 連線步驟：接上 OTG → 點「請求 USB 權限 / 檢查手台連線」並允許 → IP 維持 127.0.0.1（本機 SaGEKI；若給同網段裝置使用可填入上方偵測到的區網 IP）→「啟動橋接服務」。\n3. SaGEKI 設定：將遊戲 Mageki 設為 TCP、位址 127.0.0.1、Port 4354。\n4. 刷卡與投幣：在主畫面直接將 Aime 卡片貼近手機 NFC 感應即可自動讀入 20 位卡號（也可手動輸入）；短按手台 COIN / FN2 鍵為原本投幣/Service 功能，長按 0.5 秒即模擬刷卡；長玩建議將本 App 電池設為「無限制」。\n5. 手機／平板 NFC 讀卡：開啟上方 NFC 讀卡與橋接服務後，可直接貼卡感應讀取 Aime / FeliCa（包含背景運行 SaGEKI 時）。若手機同時裝有其他讀卡 App（如 HINATA Go）導致背景刷卡跳出 App 選擇窗，請進系統「NFC 設定 → 透過 NFC 啟動」將其他讀卡 App 關閉、只保留 SaGEKI Rainbow Bridge 開啟即可。"
                 android:textSize="12sp" />
 
             <TextView

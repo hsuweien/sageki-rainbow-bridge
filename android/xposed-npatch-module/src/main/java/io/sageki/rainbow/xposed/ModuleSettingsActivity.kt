@@ -38,6 +38,7 @@ import kotlin.math.roundToInt
 
 class ModuleSettingsActivity : AppCompatActivity() {
 
+    private lateinit var switchBridgeEnabled: SwitchCompat
     private lateinit var spinnerController: Spinner
     private lateinit var radioTcp: RadioButton
     private lateinit var radioUdp: RadioButton
@@ -55,6 +56,7 @@ class ModuleSettingsActivity : AppCompatActivity() {
     private var nfcAdapter: NfcAdapter? = null
     private var nfcReaderEnabled = false
     private var receiverRegistered = false
+    private var hotplugReceiverRegistered = false
     private var lastNfcNote = ""
     private var lastUsbNote = ""
     private var lastSyncNote = ""
@@ -85,6 +87,16 @@ class ModuleSettingsActivity : AppCompatActivity() {
         }
     }
 
+    private val usbHotplugReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED ||
+                intent.action == UsbManager.ACTION_USB_DEVICE_DETACHED
+            ) {
+                refreshStatusCard()
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_module_settings)
@@ -104,6 +116,7 @@ class ModuleSettingsActivity : AppCompatActivity() {
             windowInsets
         }
 
+        switchBridgeEnabled = findViewById(R.id.switchBridgeEnabled)
         spinnerController = findViewById(R.id.spinnerController)
         radioTcp = findViewById(R.id.radioTcp)
         radioUdp = findViewById(R.id.radioUdp)
@@ -151,6 +164,12 @@ class ModuleSettingsActivity : AppCompatActivity() {
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
 
+        switchBridgeEnabled.setOnCheckedChangeListener { _, _ ->
+            if (initializingUi) return@setOnCheckedChangeListener
+            saveAndSyncConfig(showSyncNote = false)
+            refreshStatusCard()
+        }
+
         switchPhoneNfc.setOnCheckedChangeListener { _, _ ->
             if (initializingUi) return@setOnCheckedChangeListener
             saveAndSyncConfig(showSyncNote = false)
@@ -165,6 +184,17 @@ class ModuleSettingsActivity : AppCompatActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         receiverRegistered = true
+
+        ContextCompat.registerReceiver(
+            this,
+            usbHotplugReceiver,
+            IntentFilter().apply {
+                addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+                addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+            },
+            ContextCompat.RECEIVER_EXPORTED,
+        )
+        hotplugReceiverRegistered = true
 
         findViewById<Button>(R.id.btnSaveSync).setOnClickListener {
             saveAndSyncConfig(showSyncNote = true)
@@ -209,6 +239,10 @@ class ModuleSettingsActivity : AppCompatActivity() {
             unregisterReceiver(usbPermissionReceiver)
             receiverRegistered = false
         }
+        if (hotplugReceiverRegistered) {
+            unregisterReceiver(usbHotplugReceiver)
+            hotplugReceiverRegistered = false
+        }
         super.onDestroy()
     }
 
@@ -232,6 +266,7 @@ class ModuleSettingsActivity : AppCompatActivity() {
     private fun loadConfigIntoUi() {
         val prefs = getSharedPreferences(ModuleConfig.PREFS_NAME, MODE_PRIVATE)
         val cfg = ModuleConfig.loadFromPrefs(prefs)
+        switchBridgeEnabled.isChecked = cfg.bridgeEnabled
         spinnerController.setSelection(if (cfg.controllerType == ControllerType.ONTROLLER) 1 else 0)
         val isUdp = cfg.mode == MagekiMode.UDP
         radioUdp.isChecked = isUdp
@@ -247,6 +282,7 @@ class ModuleSettingsActivity : AppCompatActivity() {
     }
 
     private fun collectConfigFromUi(): ModuleConfig = ModuleConfig(
+        bridgeEnabled = switchBridgeEnabled.isChecked,
         controllerType = selectedControllerType(),
         mode = if (radioUdp.isChecked) MagekiMode.UDP else MagekiMode.TCP,
         host = editHost.text.toString().trim().ifEmpty { "127.0.0.1" },
@@ -451,9 +487,17 @@ class ModuleSettingsActivity : AppCompatActivity() {
                 ?: "尚未啟動 SaGEKI（啟動遊戲後回到此頁可查看掛載結果）"
         }
 
+        val cfgNow = collectConfigFromUi()
+        val bridgeLine = if (cfgNow.bridgeEnabled) {
+            "已啟用 (${cfgNow.mode.name} ${cfgNow.host}:${cfgNow.port})"
+        } else {
+            "已關閉（僅保留白譜修補，可使用獨立橋接 App）"
+        }
+
         val notes = listOf(lastUsbNote, lastSyncNote).filter { it.isNotBlank() }
         txtStatus.text = buildString {
             appendLine("目標遊戲: ${ModuleConfig.TARGET_PACKAGE} (${if (sagekiInstalled) "已安裝" else "未安裝"})")
+            appendLine("橋接服務: $bridgeLine")
             appendLine("手台偵測: $usbLine")
             appendLine("NFC 狀態: $nfcLine")
             appendLine("白譜修補: $lunaticStatus")

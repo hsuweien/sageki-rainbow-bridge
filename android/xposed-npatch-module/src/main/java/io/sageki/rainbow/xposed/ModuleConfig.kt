@@ -17,6 +17,7 @@ import io.sageki.rainbow.core.MagekiProtocol
  * Intentionally avoids `androidx.*` imports so the hooked process classloader never depends on them.
  */
 data class ModuleConfig(
+    val bridgeEnabled: Boolean = true,
     val controllerType: ControllerType = ControllerType.RAINBOW,
     val mode: MagekiMode = MagekiMode.TCP,
     val host: String = "127.0.0.1",
@@ -30,6 +31,7 @@ data class ModuleConfig(
 ) {
 
     fun toBundle(): Bundle = Bundle().apply {
+        putBoolean(KEY_BRIDGE_ENABLED, bridgeEnabled)
         putString(KEY_CONTROLLER_TYPE, controllerType.name)
         putString(KEY_MODE, mode.name)
         putString(KEY_HOST, host.ifBlank { "127.0.0.1" })
@@ -44,6 +46,7 @@ data class ModuleConfig(
 
     fun saveToPrefs(prefs: SharedPreferences) {
         prefs.edit()
+            .putBoolean(KEY_BRIDGE_ENABLED, bridgeEnabled)
             .putString(KEY_CONTROLLER_TYPE, controllerType.name)
             .putString(KEY_MODE, mode.name)
             .putString(KEY_HOST, host.trim().ifEmpty { "127.0.0.1" })
@@ -58,7 +61,8 @@ data class ModuleConfig(
     }
 
     fun hasSameBridgeSettings(other: ModuleConfig): Boolean =
-        controllerType == other.controllerType &&
+        bridgeEnabled == other.bridgeEnabled &&
+            controllerType == other.controllerType &&
             mode == other.mode &&
             host == other.host &&
             port == other.port &&
@@ -95,6 +99,7 @@ data class ModuleConfig(
         const val ACTION_SYNC_CONFIG = "io.sageki.rainbow.xposed.SYNC_CONFIG"
         const val EXTRA_CONFIG_BUNDLE = "sageki_rainbow_config"
 
+        const val KEY_BRIDGE_ENABLED = "bridge_enabled"
         const val KEY_CONTROLLER_TYPE = "controller_type"
         const val KEY_MODE = "mode"
         const val KEY_HOST = "host"
@@ -109,6 +114,7 @@ data class ModuleConfig(
 
         fun fromBundle(bundle: Bundle): ModuleConfig {
             val defaults = ModuleConfig()
+            val bridgeEnabled = bundle.getBoolean(KEY_BRIDGE_ENABLED, defaults.bridgeEnabled)
             val ctrl = parseEnum(bundle.getString(KEY_CONTROLLER_TYPE), defaults.controllerType)
             val mode = parseEnum(bundle.getString(KEY_MODE), defaults.mode)
             val host = bundle.getString(KEY_HOST)?.trim()?.ifEmpty { null } ?: defaults.host
@@ -120,6 +126,7 @@ data class ModuleConfig(
             val lunaticFix = bundle.getBoolean(KEY_LUNATIC_FIX, defaults.lunaticFixEnabled)
             val aimeCode = bundle.getString(KEY_AIME_CODE)?.trim().orEmpty()
             return ModuleConfig(
+                bridgeEnabled = bridgeEnabled,
                 controllerType = ctrl,
                 mode = mode,
                 host = host,
@@ -135,6 +142,7 @@ data class ModuleConfig(
 
         fun loadFromPrefs(prefs: SharedPreferences): ModuleConfig {
             val defaults = ModuleConfig()
+            val bridgeEnabled = prefs.getBoolean(KEY_BRIDGE_ENABLED, defaults.bridgeEnabled)
             val ctrl = parseEnum(prefs.getString(KEY_CONTROLLER_TYPE, null), defaults.controllerType)
             val mode = parseEnum(prefs.getString(KEY_MODE, null), defaults.mode)
             val host = prefs.getString(KEY_HOST, null)?.trim()?.ifEmpty { null } ?: defaults.host
@@ -146,6 +154,7 @@ data class ModuleConfig(
             val lunaticFix = prefs.getBoolean(KEY_LUNATIC_FIX, defaults.lunaticFixEnabled)
             val aimeCode = prefs.getString(KEY_AIME_CODE, null)?.trim().orEmpty()
             return ModuleConfig(
+                bridgeEnabled = bridgeEnabled,
                 controllerType = ctrl,
                 mode = mode,
                 host = host,

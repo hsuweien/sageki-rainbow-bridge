@@ -121,8 +121,10 @@ class SagekiRainbowModule : XposedModule() {
                         if (activeConfig.lunaticFixEnabled) {
                             LunaticFixNative.reportStatusToProvider(activity)
                         }
-                        requestControllerPermissionIfNeeded(activity, activeConfig.controllerType)
-                        engine?.onDeviceAttachedOrPermitted(null)
+                        if (activeConfig.bridgeEnabled) {
+                            requestControllerPermissionIfNeeded(activity, activeConfig.controllerType)
+                            engine?.onDeviceAttachedOrPermitted(null)
+                        }
                     }
                     result
                 }
@@ -154,7 +156,10 @@ class SagekiRainbowModule : XposedModule() {
             findMethod(activityClass, "dispatchKeyEvent", KeyEvent::class.java)?.let { m ->
                 hook(m).intercept { chain ->
                     val event = chain.getArg(0) as? KeyEvent
-                    if (chain.thisObject === hostActivity && isBridgeCompositeDevice(event?.device)) {
+                    if (chain.thisObject === hostActivity &&
+                        activeConfig.bridgeEnabled &&
+                        isBridgeCompositeDevice(event?.device)
+                    ) {
                         return@intercept true
                     }
                     chain.proceed()
@@ -164,7 +169,10 @@ class SagekiRainbowModule : XposedModule() {
             findMethod(Activity::class.java, "dispatchGenericMotionEvent", MotionEvent::class.java)?.let { m ->
                 hook(m).intercept { chain ->
                     val event = chain.getArg(0) as? MotionEvent
-                    if (chain.thisObject === hostActivity && isBridgeCompositeDevice(event?.device)) {
+                    if (chain.thisObject === hostActivity &&
+                        activeConfig.bridgeEnabled &&
+                        isBridgeCompositeDevice(event?.device)
+                    ) {
                         return@intercept true
                     }
                     chain.proceed()
@@ -172,7 +180,7 @@ class SagekiRainbowModule : XposedModule() {
             }
 
             installed = true
-            log(Log.INFO, TAG, "API 102 NPatch module v0.7.5 ready for ${ModuleConfig.TARGET_PACKAGE}")
+            log(Log.INFO, TAG, "API 102 NPatch module v0.8.1 ready for ${ModuleConfig.TARGET_PACKAGE}")
         } catch (t: Throwable) {
             log(Log.ERROR, TAG, "Failed to install SaGEKI activity hooks", t)
         }
@@ -185,9 +193,13 @@ class SagekiRainbowModule : XposedModule() {
         nfcAdapter = runCatching { NfcAdapter.getDefaultAdapter(activity) }.getOrNull()
 
         activeConfig = loadInitialConfig(activity)
-        startBridgeEngine(activity, activeConfig)
+        if (activeConfig.bridgeEnabled) {
+            startBridgeEngine(activity, activeConfig)
+        }
         registerReceivers(activity)
-        requestControllerPermissionIfNeeded(activity, activeConfig.controllerType)
+        if (activeConfig.bridgeEnabled) {
+            requestControllerPermissionIfNeeded(activity, activeConfig.controllerType)
+        }
     }
 
     private fun startBridgeEngine(activity: Activity, cfg: ModuleConfig) {
@@ -225,13 +237,18 @@ class SagekiRainbowModule : XposedModule() {
                 }
                 when (intent.action) {
                     ACTION_USB_PERMISSION -> {
-                        if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) {
+                        if (activeConfig.bridgeEnabled &&
+                            intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                        ) {
                             engine?.onDeviceAttachedOrPermitted(device)
                         }
                     }
 
                     UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
-                        if (device != null && matchesControllerDevice(device, activeConfig.controllerType)) {
+                        if (activeConfig.bridgeEnabled &&
+                            device != null &&
+                            matchesControllerDevice(device, activeConfig.controllerType)
+                        ) {
                             requestControllerPermissionIfNeeded(activity, activeConfig.controllerType)
                             engine?.onDeviceAttachedOrPermitted(device)
                         }
@@ -355,7 +372,13 @@ class SagekiRainbowModule : XposedModule() {
         if (updated.lunaticFixEnabled && !previous.lunaticFixEnabled) {
             LunaticFixNative.installIfNeeded(activity)
         }
-        if (!previous.hasSameBridgeSettings(updated)) {
+        if (!updated.bridgeEnabled) {
+            if (engine != null) {
+                log(Log.INFO, TAG, "Built-in bridge server disabled by module settings; closing engine.")
+                engine?.close()
+                engine = null
+            }
+        } else if (!previous.bridgeEnabled || !previous.hasSameBridgeSettings(updated)) {
             log(
                 Log.INFO,
                 TAG,
@@ -371,7 +394,11 @@ class SagekiRainbowModule : XposedModule() {
 
     private fun applyPhoneNfcState(activity: Activity) {
         val adapter = nfcAdapter
-        val shouldEnable = activityResumed && activeConfig.phoneNfcEnabled && adapter != null && adapter.isEnabled
+        val shouldEnable = activityResumed &&
+            activeConfig.bridgeEnabled &&
+            activeConfig.phoneNfcEnabled &&
+            adapter != null &&
+            adapter.isEnabled
         if (shouldEnable) {
             if (!nfcReaderEnabled) {
                 nfcReaderEnabled = runCatching {
