@@ -9,10 +9,6 @@ GitHub：https://github.com/hsuweien/sageki-rainbow-bridge
 2. **純 Kotlin NPatch / LSPosed API 102 模組**（`android/xposed-npatch-module`，注入遊戲進程自動橋接並攔截複合鍵盤誤觸）
 3. **PC 測試模擬器與有線轉發橋**（`tools/mageki_bridge_pc.py`，可立刻透過區網或 ADB 實測 SaGEKI）
 
-> **唯讀原則（Read-Only Policy）**  
-> 本專案所有程式與文件皆獨立建立於 `C:\Users\wayne\.gemini\antigravity\scratch\sageki-rainbow-io-research`。  
-> 原始參考資料夾（`g:\我的雲端硬碟\wifi89 SHARE\SDDT\IO\RainbowManagerJS魔改版`）與原始 APK（`g:\我的雲端硬碟\wifi89 SHARE\SDDT\Sageki\安裝包\SaGEKI_Android_arm64_b3a82632ba0c_20261028-100608.apk`）**絕對不做任何修改**。
-
 ---
 
 ## 專案目錄結構
